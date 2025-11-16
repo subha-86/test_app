@@ -70,22 +70,22 @@ export function setupClerkInterceptor() {
         const clerk = getClerkInstance();
 
         // Normal token first
-        // let token = await clerk?.session?.getToken();
+        let token = await clerk?.session?.getToken();
 
- let token ="eyJhbGciOiJSUzI1NiIsImNhdCI6ImNsX0I3ZDRQRDExMUFBQSIsImtpZCI6Imluc18yenVjcnlQSDk2TVYxM0pTMkpxbWxsM0Q4aTEiLCJ0eXAiOiJKV1QifQ.eyJlbWFpbCI6ImRlbW8uY3JtQGV4YXF1YmUuY29tIiwiZXhwIjoxNzYxNjU2MDMwLCJmdmEiOls3MTExLC0xXSwiaWF0IjoxNzYxNTY5NjMwLCJpc3MiOiJodHRwczovL25vYmxlLWdyYWNrbGUtNDYuY2xlcmsuYWNjb3VudHMuZGV2IiwianRpIjoiOTRiOGQ3MWMzOGI3ZWM3NDQzYmMiLCJuYmYiOjE3NjE1Njk2MjAsInNpZCI6InNlc3NfMzRRUGdPcTE5Q1NZWFpuR2g0NjM2SUtQZUZoIiwic3RzIjoiYWN0aXZlIiwic3ViIjoidXNlcl8zNFBhbjBZdnNhUnlNb0JLVmJhRVNrN0NhOTYiLCJ1aWQiOiJ1c2VyXzM0UGFuMFl2c2FSeU1vQktWYmFFU2s3Q2E5NiIsInYiOjJ9.RQ5xW1sMULQflzpJnuxXQ9VpjGN4yDQ3PKu33LKgvlcKuGBjqpqZZ1Jv8b9-SUbuh8JWvzolWCP0PPBinr9NSPFU-u5gL-9Fe9UDwnb3m-Pj6HePY9H0AgYzTWEm0uj3lQOEI9r4nCtaMRAY5MAYcq0zx90KDi2XVbFfsKaudogtAaLNs-kdN3hJGcGZq5Zf4cwb5_RWwgS0tMqWA1p35k_YL71h0yXMKf-jB_pYlc4pOIpiS7U1DlIRBhL7V3KH0wsThKt9FCJh2Cx2AS0PcSRpkp_5VEeQfzMiQerytAsjnomGBXxObEQDpki4-3czvNe9vhIfiDF37lLEBDHfIA"
+//  let token ="eyJhbGciOiJSUzI1NiIsImNhdCI6ImNsX0I3ZDRQRDExMUFBQSIsImtpZCI6Imluc18yenVjcnlQSDk2TVYxM0pTMkpxbWxsM0Q4aTEiLCJ0eXAiOiJKV1QifQ.eyJlbWFpbCI6ImRlbW8uY3JtQGV4YXF1YmUuY29tIiwiZXhwIjoxNzYxNjU2MDMwLCJmdmEiOls3MTExLC0xXSwiaWF0IjoxNzYxNTY5NjMwLCJpc3MiOiJodHRwczovL25vYmxlLWdyYWNrbGUtNDYuY2xlcmsuYWNjb3VudHMuZGV2IiwianRpIjoiOTRiOGQ3MWMzOGI3ZWM3NDQzYmMiLCJuYmYiOjE3NjE1Njk2MjAsInNpZCI6InNlc3NfMzRRUGdPcTE5Q1NZWFpuR2g0NjM2SUtQZUZoIiwic3RzIjoiYWN0aXZlIiwic3ViIjoidXNlcl8zNFBhbjBZdnNhUnlNb0JLVmJhRVNrN0NhOTYiLCJ1aWQiOiJ1c2VyXzM0UGFuMFl2c2FSeU1vQktWYmFFU2s3Q2E5NiIsInYiOjJ9.RQ5xW1sMULQflzpJnuxXQ9VpjGN4yDQ3PKu33LKgvlcKuGBjqpqZZ1Jv8b9-SUbuh8JWvzolWCP0PPBinr9NSPFU-u5gL-9Fe9UDwnb3m-Pj6HePY9H0AgYzTWEm0uj3lQOEI9r4nCtaMRAY5MAYcq0zx90KDi2XVbFfsKaudogtAaLNs-kdN3hJGcGZq5Zf4cwb5_RWwgS0tMqWA1p35k_YL71h0yXMKf-jB_pYlc4pOIpiS7U1DlIRBhL7V3KH0wsThKt9FCJh2Cx2AS0PcSRpkp_5VEeQfzMiQerytAsjnomGBXxObEQDpki4-3czvNe9vhIfiDF37lLEBDHfIA"
 
 
-
+console.log("token",token)
  // 
 
 // If not available, try forced refresh (useful on Android after second login / restore)
-        // if (!token) {
-        //   try {
-        //     // token = await clerk?.session?.getToken({ skipCache: true });
-        //   } catch (innerErr) {
-        //     console.warn("[setupClerkInterceptor] Clerk forced-refresh failed:", innerErr);
-        //   }
-        // }
+        if (!token) {
+          try {
+            // token = await clerk?.session?.getToken({ skipCache: true });
+          } catch (innerErr) {
+            console.warn("[setupClerkInterceptor] Clerk forced-refresh failed:", innerErr);
+          }
+        }
 
 const claims = decodeJwt(token);
 console.log("[API_CLIENT][JWT CLAIMS]", Platform.OS, claims);

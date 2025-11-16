@@ -1,9 +1,9 @@
 // app/component/MetricsRow.tsx
-import React, { useState, useEffect } from "react";
-import { View, Text, Image, StyleSheet, ActivityIndicator, ColorValue } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
+import React, { useEffect, useState } from "react";
+import { ActivityIndicator, ColorValue, Image, StyleSheet, Text, View } from "react-native";
 // ASSUMPTION: You must import useAuthApi from its location
-import { useAuthApi } from "../hooks/authApi"; 
+import { useAuthApi } from "../hooks/authApi";
 
 // --- TYPE DEFINITIONS ---
 export type Metric = {
@@ -38,14 +38,25 @@ const IMAGE_TOTAL_TEU = require("../../assets/images/totue.png");
 const IMAGE_TARGET_TEU = require("../../assets/images/tgtue.png");
 const IMAGE_CONVERSION = require("../../assets/images/cr.png");
 const IMAGE_APPOINTMENTS = require("../../assets/images/aa.png");
+// If you have a different icon for the 5th card, replace the next line path
+const IMAGE_PENDING = IMAGE_APPOINTMENTS;
+
+// --- GRADIENT PALETTE ---
+const CARD_GRADIENTS: [ColorValue, ColorValue][] = [
+  ["#1e66b0", "#0D47A1"],   // Blue
+  ["#880E4F", "#C2185B"],   // Pink
+  ["#004D40", "#00796B"],   // Teal
+  ["#4A148C", "#7B1FA2"],   // Purple
+  ["#E65100", "#EF6C00"],   // Orange
+];
+
+const DEFAULT_GRADIENT: [ColorValue, ColorValue] = ["#1e66b0", "#0D47A1"];
 
 // --- COMPONENT LOGIC ---
 export default function MetricsRow() {
   const { get } = useAuthApi();
   const [metrics, setMetrics] = useState<Metric[] | null>(null);
   const [loading, setLoading] = useState(true);
-  
-  const DEFAULT_GRADIENT: [ColorValue, ColorValue] = ["#1e66b0", "#0D47A1"];
 
   const fetchAndSetMetrics = async () => {
     setLoading(true);
@@ -56,40 +67,40 @@ export default function MetricsRow() {
       const currentMonthIndex = date.getMonth();
       const currentMonthName = date.toLocaleString('default', { month: 'long' });
 
-      const monthlyData = response.data.monthly[String(currentMonthIndex)];
+      const monthlyData = response.data.monthly[String(currentMonthIndex)] ||
+                           { current: 0, target: 0, achievement_percentage: 0 };
 
-      const yearlyData = response.data.yearly;
-            console.log("yearlyData:", yearlyData);
+      const yearlyData = response.data.yearly || { current: 0, target: 0, achievement_percentage: 0 };
+      console.log("yearlyData:", yearlyData);
 
-      const totalTEUs = yearlyData.current; 
-      
-      const sumOfMonthlyTargets = Object.values(response.data.monthly)
-        .reduce((sum, item: MonthlyData) => sum + item.target, 0);
+      const totalTEUs = yearlyData.current;
 
+      const sumOfMonthlyTargets = Object.values(response.data.monthly || {})
+        .reduce((sum, item: MonthlyData) => sum + (item?.target || 0), 0);
+
+      // Build five metrics (5th is a placeholder — replace if you have real data)
       const fetchedMetrics: Metric[] = [
         {
           id: 1,
           icon: IMAGE_TOTAL_TEU,
           label: "Total TEUs",
-          value: totalTEUs.toLocaleString(), 
+          value: typeof totalTEUs === "number" ? totalTEUs.toLocaleString() : String(totalTEUs),
           small: "Year to Date Total",
-          colorGradient: ["#1e66b0", "#0D47A1"],
+          // colorGradient: ["#1e66b0", "#0D47A1"], // optional override
         },
         {
           id: 2,
           icon: IMAGE_TARGET_TEU,
           label: "Target TEUs",
-          value: yearlyData.target.toLocaleString(),
+          value: typeof yearlyData.target === "number" ? yearlyData.target.toLocaleString() : String(yearlyData.target),
           small: `Target for ${date.getFullYear()}`,
-          colorGradient: ["#1e66b0", "#0D47A1"], 
         },
         {
           id: 3,
           icon: IMAGE_CONVERSION,
           label: "Conversion Rate",
-          value: `${monthlyData.achievement_percentage}%`,
+          value: `${monthlyData.achievement_percentage ?? 0}%`,
           small: `Achievement in ${currentMonthName}`,
-          colorGradient: ["#0D47A1", "#0D47A1"], 
         },
         {
           id: 4,
@@ -97,7 +108,13 @@ export default function MetricsRow() {
           label: "Active Appointments",
           value: "24", // Still a placeholder value
           small: "This week",
-          colorGradient: ["#880E4F", "#C2185B"], 
+        },
+        {
+          id: 5,
+          icon: IMAGE_PENDING,
+          label: "Pending Leads",
+          value: "18", // Placeholder — replace with real data if available
+          small: "Needs follow-up",
         },
       ];
 
@@ -119,16 +136,19 @@ export default function MetricsRow() {
   // --- RENDERING ---
 
   if (loading) {
-      // Return a loading state while fetching
-      return <ActivityIndicator size="large" color="#0D47A1" style={{ padding: 20 }} />;
+    // Return a loading state while fetching
+    return <ActivityIndicator size="large" color="#0D47A1" style={{ padding: 20 }} />;
   }
-    
+
   if (items.length === 0) return null;
 
   return (
     <View style={styles.row}>
       {items.map((m, idx) => {
-        const gradientColors = m.colorGradient || DEFAULT_GRADIENT;
+        const gradientColors: [ColorValue, ColorValue] =
+          (m.colorGradient as [ColorValue, ColorValue]) ||
+          CARD_GRADIENTS[idx % CARD_GRADIENTS.length] ||
+          DEFAULT_GRADIENT;
 
         return (
           <LinearGradient
@@ -169,20 +189,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
 
-  card: {
-    flexDirection: "row",
-    alignItems: "center",
-    width: 220,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    borderRadius: 18,
-    marginRight: 12,
-    elevation: 3,
-    shadowColor: "#000",
-    shadowOpacity: 0.12,
-    shadowOffset: { width: 0, height: 4 },
-    shadowRadius: 6,
-  },
+card: {
+  flexDirection: "row",
+  alignItems: "center",
+  width: 200,          // ✅ SAME SIZE FOR ALL CARDS
+  height:100,         // ✅ SAME SIZE FOR ALL CARDS
+  paddingHorizontal: 12,
+  paddingVertical: 12,
+  borderRadius: 18,
+  marginRight: 12,
+  elevation: 3,
+  shadowColor: "#000",
+  shadowOpacity: 0.12,
+  shadowOffset: { width: 0, height: 4 },
+  shadowRadius: 6,
+},
+
 
   iconWrap: {
     width: 56,

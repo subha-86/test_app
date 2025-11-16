@@ -1,17 +1,17 @@
 // app/(tabs)/badges.tsx
+import { LinearGradient } from "expo-linear-gradient";
 import React, { useState } from "react";
 import {
+  Dimensions,
+  Image,
+  ImageBackground,
   SafeAreaView,
-  View,
-  Text,
   ScrollView,
   StyleSheet,
-  Image,
-  Dimensions,
+  Text,
   TouchableOpacity,
-  ImageBackground,
+  View,
 } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
 import { LineChart } from "react-native-chart-kit";
 
 const SCREEN_W = Dimensions.get("window").width;

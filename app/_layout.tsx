@@ -1,10 +1,15 @@
-// app/_layout.tsx
 import { ClerkProvider, getClerkInstance, useAuth } from "@clerk/clerk-expo";
+import Constants from "expo-constants";
+import * as Device from "expo-device";
+import * as Notifications from "expo-notifications";
 import { Stack, useRouter, useSegments } from "expo-router";
 import * as SecureStore from "expo-secure-store";
-import React, { useEffect, useRef } from "react";
-import { Platform, StyleSheet, Text, View } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+
+// Network logger
+import NetworkLogger, { startNetworkLogging } from "react-native-network-logger";
 
 // Import interceptor from project root (adjust if your path differs)
 import { JSX } from "react/jsx-runtime";
@@ -13,86 +18,21 @@ import { setupClerkInterceptor } from "./hooks/apiClient";
 // env key (may be undefined if not set)
 const PUBLISHABLE_KEY = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
-// import messaging from '@react-native-firebase/messaging';
-// import { NavigationContainer } from "@react-navigation/native";
-// import { createNativeStackNavigator } from "@react-navigation/native-stack";
-// import { Linking } from 'react-native';
+// === Notification handler UI behavior ===
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldPlaySound: false,
+    shouldSetBadge: false,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
+});
 
-
-
-// const Stacknav = createNativeStackNavigator();
-// const NAVIGATION_IDS = ["(auth)"];
-
-// function buildDeepLinkFromNotificationData(data: any): string | null {
-//   const navigationId = data?.navigationId;
-//   if (!NAVIGATION_IDS.includes(navigationId)) {
-//     console.warn('Unverified navigationId', navigationId)
-//     return null;
-//   }
-//   if (navigationId === '(auth)') {
-//     return 'myapp://(auth)';
-//   }
-
-
-//   return null
-// }
-
-// const linking = {
-//   prefixes: ['myapp://'],
-//   config: {
-//     screens: {
-//       Home: '(auth)',
-//       Settings: 'settings'
-//     }
-//   },
-//   async getInitialURL() {
-//     const url = await Linking.getInitialURL();
-//     if (typeof url === 'string') {
-//       return url;
-//     }
-//     //getInitialNotification: When the application is opened from a quit state.
-//     const message = await messaging().getInitialNotification();
-//     const deeplinkURL = buildDeepLinkFromNotificationData(message?.data);
-//     if (typeof deeplinkURL === 'string') {
-//       return deeplinkURL;
-//     }
-//   },
-//   subscribe(listener: (url: string) => void) {
-//     const onReceiveURL = ({url}: {url: string}) => listener(url);
-
-//     // Listen to incoming links from deep linking
-//     const linkingSubscription = Linking.addEventListener('url', onReceiveURL);
-
-//       messaging().setBackgroundMessageHandler(async remoteMessage => {
-//       console.log('Message handled in the background!', remoteMessage);
-//     });
-
-//     const foreground = messaging().onMessage(async remoteMessage => {
-//       console.log('A new FCM message arrived!', remoteMessage);
-
-//     });
-
-//     //onNotificationOpenedApp: When the application is running, but in the background.
-//     const unsubscribe = messaging().onNotificationOpenedApp(remoteMessage => {
-//       const url = buildDeepLinkFromNotificationData(remoteMessage.data)
-//       if (typeof url === 'string') {
-//         listener(url)
-//       }
-//     });
-
-//     return () => {
-//       linkingSubscription.remove();
-//       unsubscribe();
-//       foreground();
-//     };
-//   },
-// }
-
+// === Secure token cache (already used by Clerk) ===
 export const tokenCache = {
   async getToken(key: string): Promise<string | null> {
     try {
       const val = await SecureStore.getItemAsync(key);
-     console.log("tokenCache getToken:",val);      
       return val;
     } catch (err) {
       console.warn("[tokenCache.getToken] SecureStore get error:", err);
@@ -106,6 +46,12 @@ export const tokenCache = {
       console.warn("[tokenCache.saveToken] SecureStore set error:", err);
     }
   },
+};
+
+// === Keys for storing push tokens ===
+const SECURE_KEYS = {
+  expoPushToken: "pushToken.expo",
+  devicePushToken: "pushToken.device", // FCM on Android, APNs on iOS
 };
 
 /**
@@ -131,10 +77,8 @@ function InitialLayout() {
   const segments = useSegments();
   const router = useRouter();
 
-  // guard: prevent multiple replace() calls in quick succession
   const navigatedRef = useRef(false);
 
-  // install interceptor once at startup
   useEffect(() => {
     const eject = setupClerkInterceptor();
     return () => {
@@ -154,7 +98,6 @@ function InitialLayout() {
       if (Platform.OS === "android") {
         try {
           const clerk = getClerkInstance();
-          // Force fresh token at session recognition time
           await clerk.session?.getToken({ skipCache: true });
           console.debug("[_layout] Android: forced token refresh after sign-in/isLoaded");
         } catch (err) {
@@ -178,18 +121,72 @@ function InitialLayout() {
   }, [isLoaded, isSignedIn, segments, router]);
 
   return (
-        // <NavigationContainer linking={linking} fallback={<ActivityIndicator animating />}>
-
     <Stack>
       <Stack.Screen name="(auth)" options={{ headerShown: false }} />
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="(onboard)" options={{ headerShown: false }} />
       <Stack.Screen name="+not-found" />
     </Stack>
-    // {/* </NavigationContainer> */}
   );
 }
 
 export default function App(): JSX.Element {
+  const router = useRouter();
+  const [showNetworkLogger, setShowNetworkLogger] = useState(false);
+
+  useEffect(() => {
+    // Start network logging
+    try {
+      startNetworkLogging();
+      console.log("[NetworkLogger] started");
+    } catch (e) {
+      console.warn("[NetworkLogger] failed to start (native module missing?)", e);
+    }
+
+    // 1. Register for push notifications (also saves tokens locally)
+    registerForPushNotificationsAsync();
+
+    // 2. Define notification category
+    Notifications.setNotificationCategoryAsync("SIGN_IN_ATTEMPT", [
+      {
+        identifier: "OK_ACTION",
+        buttonTitle: "OK",
+        options: { opensAppToForeground: true },
+      },
+      {
+        identifier: "DISMISS_ACTION",
+        buttonTitle: "Dismiss",
+        options: { opensAppToForeground: true },
+      },
+    ]);
+
+    const notificationListener = Notifications.addNotificationReceivedListener((notification) => {
+      console.log("Notification received in foreground:", notification.request.content.title);
+    });
+
+    const responseListener = Notifications.addNotificationResponseReceivedListener((response) => {
+      const actionIdentifier = response.actionIdentifier;
+      const notificationTitle = response.notification.request.content.title;
+
+      console.log("Notification response received. Action:", actionIdentifier, "for:", notificationTitle);
+
+      if (actionIdentifier === "OK_ACTION" || actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) {
+        router.replace("/(tabs)/LeaderBoard");
+        console.log("Navigating to home due to OK/default tap action.");
+      } else if (actionIdentifier === "DISMISS_ACTION") {
+        router.replace("/(auth)/login");
+        console.log("Navigating to login due to Dismiss action.");
+      }
+
+      router.replace("/(tabs)");
+    });
+
+    return () => {
+      notificationListener.remove();
+      responseListener.remove();
+    };
+  }, [router]);
+
   if (!PUBLISHABLE_KEY) {
     return <MissingKeyScreen message="Missing EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY — add it to your .env" />;
   }
@@ -198,13 +195,126 @@ export default function App(): JSX.Element {
     <SafeAreaProvider>
       <ClerkProvider publishableKey={PUBLISHABLE_KEY} tokenCache={tokenCache}>
         <InitialLayout />
+
+        {/* Floating dev button to open Network Logger */}
+        <TouchableOpacity
+          accessibilityLabel="Open network logger"
+          onPress={() => setShowNetworkLogger((v) => !v)}
+          style={styles.fab}
+        >
+          <Text style={styles.fabText}>Net</Text>
+        </TouchableOpacity>
+
+        {/* Network logger UI — rendered on top when toggled */}
+        {showNetworkLogger && <NetworkLogger {...({ onClose: () => setShowNetworkLogger(false) } as any)} />}
       </ClerkProvider>
     </SafeAreaProvider>
   );
+}
+
+/**
+ * Registers for notifications, obtains both Expo Push Token and device token,
+ * and saves them securely to local storage (SecureStore).
+ *
+ * - Expo Push Token -> SECURE_KEYS.expoPushToken
+ * - Device Push Token (FCM on Android / APNs on iOS) -> SECURE_KEYS.devicePushToken
+ */
+async function registerForPushNotificationsAsync() {
+  let expoPushToken: string | undefined;
+  let devicePushToken: string | undefined;
+
+  if (Platform.OS === "android") {
+    await Notifications.setNotificationChannelAsync("myNotificationChannel", {
+      name: "A channel is needed for the permissions prompt to appear",
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: "#FF231F7C",
+    });
+  }
+
+  if (!Device.isDevice) {
+    console.log("Must use physical device for Push Notifications");
+    return;
+  }
+
+  // Permissions
+  const { status: existingStatus } = await Notifications.getPermissionsAsync();
+  let finalStatus = existingStatus;
+  if (existingStatus !== "granted") {
+    const { status } = await Notifications.requestPermissionsAsync();
+    finalStatus = status;
+  }
+  if (finalStatus !== "granted") {
+    console.error("Failed to get push token for push notification!");
+    return;
+  }
+
+  // --- Expo Push Token (Expo push service) ---
+  try {
+    const projectId =
+      Constants?.expoConfig?.extra?.eas?.projectId ??
+      (Constants as any)?.easConfig?.projectId ??
+      undefined;
+
+    const expoTokenResponse = await Notifications.getExpoPushTokenAsync(
+      projectId ? { projectId } : undefined
+    );
+
+    expoPushToken = expoTokenResponse.data;
+    console.log("Expo push token:", expoPushToken);
+
+    if (expoPushToken) {
+      await SecureStore.setItemAsync(SECURE_KEYS.expoPushToken, expoPushToken);
+      console.log("Expo push token saved to SecureStore ✅");
+    }
+  } catch (e) {
+    console.warn("Expo push token error:", e);
+  }
+
+  // --- Device Push Token (FCM on Android / APNs on iOS) ---
+  try {
+    const deviceTokenResponse = await Notifications.getDevicePushTokenAsync();
+    devicePushToken = deviceTokenResponse.data;
+    console.log(
+      `Device push token (${Platform.OS === "android" ? "FCM" : "APNs"}):`,
+      devicePushToken
+    );
+
+    if (devicePushToken) {
+      await SecureStore.setItemAsync(SECURE_KEYS.devicePushToken, devicePushToken);
+      console.log("Device push token saved to SecureStore ✅");
+    }
+  } catch (e) {
+    console.warn("Device push token error:", e);
+  }
+
+  return { expoPushToken, devicePushToken };
+}
+
+// === Optional helpers to access stored tokens later ===
+export async function getStoredExpoPushToken() {
+  return SecureStore.getItemAsync(SECURE_KEYS.expoPushToken);
+}
+export async function getStoredDevicePushToken() {
+  return SecureStore.getItemAsync(SECURE_KEYS.devicePushToken);
 }
 
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
   title: { fontSize: 18, fontWeight: "700", marginBottom: 12 },
   message: { fontSize: 14, color: "#444", textAlign: "center" },
+  fab: {
+    position: "absolute",
+    right: 16,
+    bottom: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: "#111",
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 6,
+    zIndex: 1000,
+  },
+  fabText: { color: "#fff", fontWeight: "700" },
 });

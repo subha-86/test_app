@@ -1,17 +1,17 @@
 // app/(tabs)/customerDetail.tsx
+import { LinearGradient } from "expo-linear-gradient";
+import { useRouter } from "expo-router";
+import { useSearchParams } from "expo-router/build/hooks";
 import React, { JSX } from "react";
 import {
-  SafeAreaView,
-  View,
-  Text,
-  StyleSheet,
   Image,
-  TouchableOpacity,
+  SafeAreaView,
   ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
-import {  useRouter } from "expo-router";
-import { useSearchParams } from "expo-router/build/hooks";
 
 /**
  * Mock data (same shape as your list). In real app fetch by id.

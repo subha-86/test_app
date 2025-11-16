@@ -1,7 +1,7 @@
 // app/(tabs)/_layout.tsx
-import React from "react";
 import { Tabs } from "expo-router";
-import { View, StyleSheet, Platform, Image } from "react-native";
+import React from "react";
+import { Image, Platform, StyleSheet, View } from "react-native";
 
 export default function TabsLayout() {
   return (
@@ -33,9 +33,9 @@ export default function TabsLayout() {
       />
 
       <Tabs.Screen
-        name="badges"
+        name="customer"
         options={{
-          title: "badges",
+          title: "customer",
           tabBarIcon: ({ focused }) => (
             <View style={[styles.iconWrap, focused && styles.iconWrapActive, focused && styles.iconLift]}>
               <Image
@@ -73,9 +73,9 @@ export default function TabsLayout() {
       />
 
       <Tabs.Screen
-        name="Schedule"
+        name="prePlanCalander"
         options={{
-          title: "Schedule",
+          title: "prePlanCalander",
           tabBarIcon: ({ focused }) => (
             <View style={[styles.iconWrap, focused && styles.iconWrapActive, focused && styles.iconLift]}>
               <Image
@@ -93,9 +93,9 @@ export default function TabsLayout() {
       />
 
       <Tabs.Screen
-        name="customer"
+        name="meeting-recording"
         options={{
-          title: "customer",
+          title: "meeting-recording",
           tabBarIcon: ({ focused }) => (
             <View style={[styles.iconWrap, focused && styles.iconWrapActive, focused && styles.iconLift]}>
               <Image
@@ -121,7 +121,51 @@ export default function TabsLayout() {
           headerShown: false,
         }}
       />
+
+       <Tabs.Screen
+        name="VisitingCardScanner"
+        options={{
+          href: null, // hides from tab bar
+          tabBarStyle: { display: "none" },
+          headerShown: false,
+        }}
+      />
+
+      <Tabs.Screen
+        name="add-plan-screen"
+        options={{
+          href: null, // hides from tab bar
+          tabBarStyle: { display: "none" },
+          headerShown: false,
+        }}
+      />
+
+       <Tabs.Screen
+        name="meeting-transcription-status"
+        options={{
+          href: null, // hides from tab bar
+          tabBarStyle: { display: "none" },
+          headerShown: false,
+        }}
+      />
+       <Tabs.Screen
+        name="badges"
+        options={{
+          href: null, // hides from tab bar
+          tabBarStyle: { display: "none" },
+          headerShown: false,
+        }}
+      />
+       <Tabs.Screen
+        name="post-sales-entry-screen"
+        options={{
+          href: null, // hides from tab bar
+          tabBarStyle: { display: "none" },
+          headerShown: false,
+        }}
+      />
     </Tabs>
+   
   );
 }
 
