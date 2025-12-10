@@ -387,7 +387,7 @@ export default function Login() {
       setError(errorMessage);
 
       setIsSignInDisabled(true);
-      setTimeout(() => setIsSignInDisabled(false), 8000);
+      setTimeout(() => setIsSignInDisabled(false), 4000);
     } finally {
       setLoading(false);
     }

@@ -1,22 +1,30 @@
-import { ClerkProvider, getClerkInstance, useAuth } from "@clerk/clerk-expo";
+// App.tsx (or _layout.tsx)
+
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { Stack, useRouter, useSegments } from "expo-router";
 import * as SecureStore from "expo-secure-store";
-import React, { useEffect, useRef, useState } from "react";
-import { Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
+import React, { JSX, useEffect, useRef, useState } from "react";
+import { Platform, StyleSheet, Text, TouchableOpacity } from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
-// Network logger
+// Clerk + auth
+import { ClerkProvider, getClerkInstance, useAuth } from "@clerk/clerk-expo";
+
+// Network logger (native lib)
 import NetworkLogger, { startNetworkLogging } from "react-native-network-logger";
 
-// Import interceptor from project root (adjust if your path differs)
-import { JSX } from "react/jsx-runtime";
+// Import interceptor from project root (adjust path if your project differs)
 import { setupClerkInterceptor } from "./hooks/apiClient";
 
 // env key (may be undefined if not set)
 const PUBLISHABLE_KEY = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
+
+// === Casted NetworkLogger for TS when passing debug props like onClose ===
+// Localized cast to avoid global any spread.
+const NetworkLoggerAny = NetworkLogger as unknown as React.ComponentType<any>;
 
 // === Notification handler UI behavior ===
 Notifications.setNotificationHandler({
@@ -59,18 +67,19 @@ const SECURE_KEYS = {
  */
 function MissingKeyScreen({ message }: { message: string }) {
   return (
-    <SafeAreaProvider>
-      <View style={styles.center}>
-        <Text style={styles.title}>Configuration error</Text>
-        <Text style={styles.message}>{message}</Text>
-      </View>
-    </SafeAreaProvider>
+    <SafeAreaView edges={["top", "bottom"]} style={styles.center}>
+      <Text style={styles.title}>Configuration error</Text>
+      <Text style={styles.message}>{message}</Text>
+    </SafeAreaView>
   );
 }
 
 /**
  * InitialLayout handles routing based on authentication status.
  * Also forces a fresh token on Android once we detect a signed-in session (prevents stale token issues).
+ *
+ * IMPORTANT: when already signed in we navigate IMMEDIATELY to the home route;
+ * token refresh (Android) runs in background after navigation to avoid UI lag.
  */
 function InitialLayout() {
   const { isLoaded, isSignedIn } = useAuth();
@@ -89,23 +98,31 @@ function InitialLayout() {
   }, []);
 
   useEffect(() => {
+    // Wait until Clerk auth state is loaded
     if (!isLoaded) return;
+    // Prevent double navigation
     if (navigatedRef.current) return;
 
     const inAuthGroup = segments[0] === "(auth)";
 
-    const handleSignedIn = async () => {
-      if (Platform.OS === "android") {
-        try {
-          const clerk = getClerkInstance();
-          await clerk.session?.getToken({ skipCache: true });
-          console.debug("[_layout] Android: forced token refresh after sign-in/isLoaded");
-        } catch (err) {
-          console.warn("[_layout] Android token refresh failed:", err);
-        }
-      }
+    const handleSignedIn = () => {
+      // Navigate immediately — do not await token refresh to avoid UI lag.
       navigatedRef.current = true;
       router.replace("/(tabs)");
+
+      // On Android, still refresh the token, but do it in background (fire-and-forget).
+      if (Platform.OS === "android") {
+        void (async () => {
+          try {
+            const clerk = getClerkInstance();
+            // attempt a forced token refresh; don't block navigation
+            await clerk.session?.getToken({ skipCache: true });
+            console.debug("[_layout] Android: background token refresh succeeded");
+          } catch (err) {
+            console.warn("[_layout] Android background token refresh failed:", err);
+          }
+        })();
+      }
     };
 
     const handleSignedOut = () => {
@@ -178,6 +195,7 @@ export default function App(): JSX.Element {
         console.log("Navigating to login due to Dismiss action.");
       }
 
+      // fallback navigation if neither matched
       router.replace("/(tabs)");
     });
 
@@ -187,27 +205,44 @@ export default function App(): JSX.Element {
     };
   }, [router]);
 
+  // If the publishable key is missing — show fallback (still inside SafeAreaProvider below)
   if (!PUBLISHABLE_KEY) {
-    return <MissingKeyScreen message="Missing EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY — add it to your .env" />;
+    return (
+      <SafeAreaProvider>
+        <StatusBar style="dark" translucent={true} />
+        <MissingKeyScreen message="Missing EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY — add it to your .env" />
+      </SafeAreaProvider>
+    );
   }
 
   return (
     <SafeAreaProvider>
-      <ClerkProvider publishableKey={PUBLISHABLE_KEY} tokenCache={tokenCache}>
-        <InitialLayout />
+      <StatusBar style="dark" translucent={true} />
 
-        {/* Floating dev button to open Network Logger */}
-        <TouchableOpacity
-          accessibilityLabel="Open network logger"
-          onPress={() => setShowNetworkLogger((v) => !v)}
-          style={styles.fab}
-        >
-          <Text style={styles.fabText}>Net</Text>
-        </TouchableOpacity>
+      <SafeAreaView edges={["top", "bottom"]} style={{ flex: 1 }}>
+        <ClerkProvider publishableKey={PUBLISHABLE_KEY} tokenCache={tokenCache}>
+          <InitialLayout />
 
-        {/* Network logger UI — rendered on top when toggled */}
-        {showNetworkLogger && <NetworkLogger {...({ onClose: () => setShowNetworkLogger(false) } as any)} />}
-      </ClerkProvider>
+          {/* Floating dev button to open Network Logger */}
+          <TouchableOpacity
+            accessibilityLabel="Open network logger"
+            onPress={() => setShowNetworkLogger((v) => !v)}
+            style={styles.fab}
+          >
+            <Text style={styles.fabText}>Net</Text>
+          </TouchableOpacity>
+
+          {/* Network logger UI — rendered on top when toggled */}
+          {showNetworkLogger && (
+            <NetworkLoggerAny
+              onClose={() => {
+                // allow the logger to be closed via provided callback
+                setShowNetworkLogger(false);
+              }}
+            />
+          )}
+        </ClerkProvider>
+      </SafeAreaView>
     </SafeAreaProvider>
   );
 }
@@ -256,9 +291,7 @@ async function registerForPushNotificationsAsync() {
       (Constants as any)?.easConfig?.projectId ??
       undefined;
 
-    const expoTokenResponse = await Notifications.getExpoPushTokenAsync(
-      projectId ? { projectId } : undefined
-    );
+    const expoTokenResponse = await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined);
 
     expoPushToken = expoTokenResponse.data;
     console.log("Expo push token:", expoPushToken);
@@ -275,10 +308,7 @@ async function registerForPushNotificationsAsync() {
   try {
     const deviceTokenResponse = await Notifications.getDevicePushTokenAsync();
     devicePushToken = deviceTokenResponse.data;
-    console.log(
-      `Device push token (${Platform.OS === "android" ? "FCM" : "APNs"}):`,
-      devicePushToken
-    );
+    console.log(`Device push token (${Platform.OS === "android" ? "FCM" : "APNs"}):`, devicePushToken);
 
     if (devicePushToken) {
       await SecureStore.setItemAsync(SECURE_KEYS.devicePushToken, devicePushToken);
