@@ -1,600 +1,337 @@
-// app/meeting-transcription-status.tsx
-import { MaterialIcons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Image,
+  ImageBackground,
+  Pressable,
   SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
-  View,
+  View
 } from "react-native";
 import { useAuthApi } from "../hooks/authApi";
 
-const LOGO = require("../../assets/images/logo.png");
+const BACKGROUND = require("../../assets/images/background.png");
 
-// ===== Types =====
-type ApiResponseShape = {
-  session_id: string | null;
-  data:
-    | {
-        job_id?: string;
-        status?: string | null; // "pending" | "in_progress" | "completed" | "failed" | etc
-        progress?: number | string | null; // 0..100 (may be string)
-        error?: any;
-        error_message?: string | null;
-        result?: any; // payload on completion
-        created_at?: string;
-        started_at?: string;
-        completed_at?: string;
-      }
-    | null;
+
+
+/* ================= TYPES ================= */
+type ApiResponse = {
   success: boolean;
-  execution_time?: number;
-  error_message?: string | null;
+  data?: any;
 };
 
-// ===== Mock result (fallback) =====
-const MOCK_RESULT_DATA = {
-  meeting_title: "MEETING ROOM AUDIO EXPERIENCE DISCUSSION",
-  purpose: "Discuss the elements of an ultimate meeting room audio experience.",
-  attendees: [
-    { name: "Nairi Hollingsworth" },
-    { name: "Unknown Speaker" },
-    { name: "Justin Watts" },
-    { name: "Jody McClain" },
-    { name: "Jeremy Call" },
-  ],
-  summary_text:
-    "The meeting centered around defining the ultimate meeting room audio experience. Participants emphasized frictionless engagement, crystal clear audio, and equitable participation. The system should be unobtrusive and ensure every participant feels equally involved.",
-};
+/* ================= HELPERS ================= */
+const normalizeProgress = (p: any) =>
+  Math.max(0, Math.min(100, Number(p) || 0));
 
-// Toggle local mock polling easily (no backend required)
-const USE_MOCK = false;
-
-// ===== Helpers (normalize & checks) =====
-const getProgress = (p: any): number | null => {
-  const n = Number(p);
-  if (Number.isNaN(n)) return null;
-  return Math.max(0, Math.min(100, n));
-};
-
-const getStatus = (s: any): string | null => {
-  if (s == null) return null;
-  const v = String(s).toLowerCase();
-  return v || null;
-};
-
-const isDone = (status: string | null, progress: number | null) =>
-  (progress != null && progress >= 100) ||
-  (status != null && ["completed", "complete", "done"].includes(status));
-
-// 🔴 NEW: consider a set of “failed-like” terminal states
-const isFailed = (status: string | null) =>
-  status != null &&
-  ["failed", "error", "cancelled", "canceled", "aborted", "timeout"].includes(status);
-
-/**
- * Map your API format to the simple view model the CompletedResultView expects:
- * { meeting_title, purpose, attendees: [{name}], summary_text }
- */
-const extractResultForView = (apiData: any): {
-  meeting_title?: string;
-  purpose?: string;
-  attendees?: Array<{ name: string; role?: string }>;
-  summary_text?: string;
-} => {
-  const rawTranscription: string | undefined =
-    apiData?.result?.raw_transcription ?? apiData?.raw_transcription;
-
-  const ma = apiData?.result?.formatted?.meeting_analysis;
-  const title =
-    ma?.metadata?.meeting_title ??
-    apiData?.result?.formatted?.meeting_title ??
-    undefined;
-
-  const purpose =
-    ma?.meeting_minutes?.purpose ?? apiData?.result?.purpose ?? undefined;
-
-  const attendees =
-    ma?.meeting_minutes?.attendees ?? apiData?.result?.attendees ?? undefined;
-
-  const summary =
-    ma?.meeting_summary?.executive_summary ??
-    ma?.meeting_summary ??
-    apiData?.result?.meeting_summary ??
-    undefined;
-
+const extractMeetingAnalysis = (data: any) => {
+  const analysis = data?.result?.formatted?.meeting_analysis ?? {};
   return {
-    meeting_title: title ?? "Meeting Summary",
-    purpose: purpose ?? "—",
-    attendees: Array.isArray(attendees) ? attendees : [],
-    summary_text: summary ?? rawTranscription ?? "No summary available.",
+    meetingSummary:
+      analysis?.meeting_summary?.executive_summary ??
+      "No summary available.",
+
+    activeSpeakers:
+      analysis?.active_speakers_analysis?.participation_ranking ?? [],
+
+    engagementMetrics:
+      analysis?.active_speakers_analysis?.engagement_metrics ?? null,
+
+    additionalInsights:
+      analysis?.additional_insights?.topics_by_category ?? {},
+
+    expertiseDemonstrated:
+      analysis?.additional_insights?.expertise_demonstrated ?? [],
+
+    positiveHighlights:
+      analysis?.additional_insights?.positive_highlights ?? [],
   };
 };
 
-// ===== Completed View (safe/defensive) =====
-const CompletedResultView = ({
-  resultData,
-  router,
-}: {
-  resultData: any; // normalize internally
-  router: ReturnType<typeof useRouter>;
-}) => {
-  // normalize attendees to string[]
-  const normalizeAttendees = (raw: any): string[] => {
-    if (!raw) return [];
-    if (Array.isArray(raw)) {
-      return raw
-        .map((x) => {
-          if (!x) return null;
-          if (typeof x === "string") return x;
-          if (typeof x === "object") return x.name || x.fullName || x.speaker || null;
-          return null;
-        })
-        .filter(Boolean) as string[];
-    }
-    if (typeof raw === "object") {
-      return Object.values(raw)
-        .map((x: any) => (typeof x === "string" ? x : x?.name || x?.fullName || x?.speaker))
-        .filter(Boolean) as string[];
-    }
-    return [];
-  };
-
-  const title: string =
-    (resultData?.meeting_title ||
-      resultData?.title ||
-      resultData?.meetingTitle ||
-      "Meeting Summary") as string;
-
-  const purpose: string =
-    (resultData?.purpose || resultData?.objective || resultData?.goal || "—") as string;
-
-  const summaryText: string =
-    (resultData?.summary_text ||
-      resultData?.summary ||
-      resultData?.meeting_summary ||
-      "No summary available.") as string;
-
-  const attendeeNames = normalizeAttendees(resultData?.attendees);
-
-  const formatAttendees = () => {
-    if (!attendeeNames.length) {
-      return <Text style={resultStyles.sectionContent}>No attendees listed.</Text>;
-    }
-    const half = Math.ceil(attendeeNames.length / 2);
-    const col1 = attendeeNames.slice(0, half);
-    const col2 = attendeeNames.slice(half);
-    return (
-      <View style={resultStyles.attendeesRow}>
-        <View style={resultStyles.attendeesColumn}>
-          {col1.map((name, index) => (
-            <Text key={`a1-${index}`} style={resultStyles.attendeeName}>
-              • {name}
-            </Text>
-          ))}
-        </View>
-        <View style={resultStyles.attendeesColumn}>
-          {col2.map((name, index) => (
-            <Text key={`a2-${index}`} style={resultStyles.attendeeName}>
-              • {name}
-            </Text>
-          ))}
-        </View>
-      </View>
-    );
-  };
-
-  return (
-    <ScrollView style={resultStyles.scrollContainer} contentContainerStyle={resultStyles.scrollContent}>
-      <View style={resultStyles.resultCard}>
-        <TouchableOpacity onPress={() => router.back()} style={resultStyles.backButton}>
-          <MaterialIcons name="arrow-back" size={24} color="#15314a" />
-        </TouchableOpacity>
-
-        <View style={resultStyles.titleContainer}>
-          <Text style={resultStyles.crown}>👑</Text>
-          <Text style={resultStyles.meetingTitle}>{title}</Text>
-          <Text style={resultStyles.crown}>👑</Text>
-          <View style={resultStyles.editPill}>
-            <Text style={resultStyles.editPillText}>E</Text>
-          </View>
-        </View>
-
-        <Text style={resultStyles.sectionHeader}>Purpose</Text>
-        <Text style={resultStyles.sectionContent}>{purpose}</Text>
-
-        <Text style={resultStyles.sectionHeader}>Attendees</Text>
-        {formatAttendees()}
-
-        <Text style={resultStyles.sectionHeader}>Meeting Summary</Text>
-        <Text style={resultStyles.sectionContent}>{summaryText}</Text>
-      </View>
-
-      <View style={resultStyles.actionButtonGrid}>
-        <TouchableOpacity style={resultStyles.actionPill}>
-          <Text style={resultStyles.actionPillIcon}>{"\u2B2D"}</Text>
-          <Text style={resultStyles.actionPillText}>Detailed discussion</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={resultStyles.actionPill}>
-          <Text style={resultStyles.actionPillIcon}>{"\u2B2D"}</Text>
-          <Text style={resultStyles.actionPillText}>analysis</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={resultStyles.actionPill}>
-          <Text style={resultStyles.actionPillIcon}>{"\u2B2D"}</Text>
-          <Text style={resultStyles.actionPillText}>Transcription</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={resultStyles.actionPill}>
-          <Text style={resultStyles.actionPillIcon}>{"\u2B2D"}</Text>
-          <Text style={resultStyles.actionPillText}>engagement</Text>
-        </TouchableOpacity>
-      </View>
-    </ScrollView>
-  );
-};
-
-// ===== Main Screen =====
+/* ================= SCREEN ================= */
 export default function MeetingTranscriptionStatusScreen() {
   const { get, isLoaded, isSignedIn } = useAuthApi();
   const router = useRouter();
-  const params = useLocalSearchParams<{ jobId?: string }>();
 
-  const jobIdFromRoute = params?.jobId ?? null;
+  const { job_id, post_plan_id } = useLocalSearchParams<{
+    job_id?: string;
+    post_plan_id?: string;
+  }>();
 
-  const [jobId, setJobId] = useState<string | null>(jobIdFromRoute);
-  const [polling, setPolling] = useState(false);
-  const [status, setStatus] = useState<string | null>(null);
-  const [progress, setProgress] = useState<number | null>(null);
-  const [lastData, setLastData] = useState<any | null>(null);
-  const [resultForView, setResultForView] = useState<any | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [result, setResult] = useState<any>(null);
+  const [popupShown, setPopupShown] = useState(false);
 
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isMountedRef = useRef(true);
+  const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
 
-  // cleanup
+  /* ================= CLEANUP ================= */
   useEffect(() => {
-    isMountedRef.current = true;
     return () => {
-      isMountedRef.current = false;
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
+      mountedRef.current = false;
+      if (pollTimer.current) clearTimeout(pollTimer.current);
     };
   }, []);
 
-  // sync job id from route
-  useEffect(() => {
-    if (jobIdFromRoute) {
-      setJobId(jobIdFromRoute);
-      setError(null);
+  const stopPolling = () => {
+    if (pollTimer.current) {
+      clearTimeout(pollTimer.current);
+      pollTimer.current = null;
     }
-  }, [jobIdFromRoute]);
+  };
 
-  // single fetch
-  const fetchStatusOnce = useCallback(
-    async (jid: string): Promise<ApiResponseShape | null> => {
-      if (USE_MOCK) {
-        const next = Math.min(100, (progress ?? 0) + 25);
-        await new Promise((r) => setTimeout(r, 300));
-        return {
-          success: true,
-          session_id: jid,
-          data: {
-            status: next >= 100 ? "completed" : "in_progress",
-            progress: next,
-            result: next >= 100 ? { formatted: { meeting_analysis: {} } } : undefined,
-          },
-        };
-      }
-      const path = `meeting_transcription/status/${encodeURIComponent(jid)}`;
-      const resp = (await get(path)) as ApiResponseShape;
-      return resp ?? null;
-    },
-    [get, progress]
-  );
+  /* ================= BUILD API URL ================= */
+  const buildStatusUrl = () => {
+    if (job_id) {
+      return `meeting_transcription/status?job_id=${encodeURIComponent(
+        String(job_id)
+      )}`;
+    }
+    if (post_plan_id) {
+      return `meeting_transcription/status?post_plan_id=${encodeURIComponent(
+        String(post_plan_id)
+      )}`;
+    }
+    return null;
+  };
 
-  // process & normalize response (and map result into view model)
-  const processResponse = useCallback((resp: ApiResponseShape | null) => {
-    if (!resp) {
-      setError("Empty response from server.");
-      setStatus(null);
-      setProgress(null);
-      setLastData(null);
-      setResultForView(null);
+  /* ================= POLLING ================= */
+  const poll = useCallback(async () => {
+    const url = buildStatusUrl();
+    if (!url) {
+      router.replace("/(tabs)/prePlanCalander");
       return;
     }
-    const d = resp.data ?? null;
-    const statusFromResp = getStatus(d?.status);
-    const prog = getProgress(d?.progress);
 
-    setStatus(statusFromResp);
-    setProgress(prog);
-    setLastData(d);
-    setError(null);
+    try {
+      const resp = (await get(url)) as ApiResponse;
 
-    // Build the view model if result is present
-    if (d && d.result) {
-      const mapped = extractResultForView(d);
-      setResultForView(mapped);
-    }
-  }, []);
-
-  const stopPolling = useCallback(() => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    setPolling(false);
-  }, []);
-
-  const runOnce = useCallback(
-    async (jid: string) => {
-      try {
-        const resp = await fetchStatusOnce(jid);
-        if (!isMountedRef.current) return;
-
-        processResponse(resp);
-
-        const d = resp?.data ?? null;
-        const prog = getProgress(d?.progress);
-        const stat = getStatus(d?.status);
-
-        // ✅ Stop when complete
-        if (isDone(stat, prog)) {
-          stopPolling();
-          return;
-        }
-
-        // ✅ Stop when failed
-        if (isFailed(stat)) {
-          stopPolling();
-          setStatus(stat);
-          setError(d?.error_message ?? "Transcription failed on the server.");
-          Alert.alert("Job Failed", d?.error_message ?? "Transcription failed on the server.");
-          return;
-        }
-
-        // schedule next in 5s
-        if (timerRef.current) clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(() => {
-          timerRef.current = null;
-          runOnce(jid);
-        }, 5000);
-      } catch (e: any) {
-        if (!isMountedRef.current) return;
-        setError(e?.message ?? "Network error while polling.");
+      if (!resp || !resp.success || !resp.data) {
         stopPolling();
+        router.replace("/(tabs)/prePlanCalander");
+        return;
       }
-    },
-    [fetchStatusOnce, processResponse, stopPolling]
-  );
 
-  const startPolling = useCallback(
-    (jid: string) => {
-      if (!jid) return setError("Missing job id.");
-      if (!isLoaded || !isSignedIn) return setError("Authentication not ready or signed out.");
+      const prog = normalizeProgress(resp.data.progress);
+      setProgress(prog);
 
-      // don't start if already completed or failed
-      if (isDone(status, progress) || isFailed(status)) return;
-
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
+      /* 🔔 POPUP AT 30% */
+      if (prog === 30 && !popupShown) {
+        setPopupShown(true);
+        Alert.alert(
+          "Processing Meeting",
+          "We are processing your meeting.\nPlease come back after some time.",
+          [
+            {
+              text: "No",
+              style: "cancel",
+              onPress: () => setPopupShown(false),
+            },
+            {
+              text: "Yes",
+              onPress: () => {
+                stopPolling();
+                router.replace("/(tabs)/prePlanCalander");
+              },
+            },
+          ]
+        );
       }
-      setPolling(true);
-      setError(null);
 
-      // immediate run, then self-schedule every 5s inside runOnce
-      runOnce(jid);
-    },
-    [isLoaded, isSignedIn, status, progress, runOnce]
-  );
+      /* ✅ COMPLETED */
+      if (prog >= 100) {
+        stopPolling();
+        setResult(extractMeetingAnalysis(resp.data));
+        return;
+      }
 
-  // Auto-start when jobId is present; guard against restarting after completion
-  useEffect(() => {
-    if (jobId && !polling && isLoaded && isSignedIn && !isDone(status, progress) && !isFailed(status)) {
-      startPolling(jobId);
+      /* 🔁 POLL AGAIN */
+      pollTimer.current = setTimeout(() => {
+        if (mountedRef.current) poll();
+      }, 5000);
+    } catch {
+      stopPolling();
+      router.replace("/(tabs)/prePlanCalander");
     }
-  }, [jobId, polling, isLoaded, isSignedIn, status, progress, startPolling]);
+  }, [get, job_id, post_plan_id, popupShown, router]);
 
-  // final flags and result data
-  const completed = isDone(status, progress);
-  // If API result already mapped, prefer it; else fallback to mock (for UI safety)
-  const safeResult =
-    resultForView ?? extractResultForView(lastData ?? {}) ?? MOCK_RESULT_DATA;
+  /* ================= AUTO START ================= */
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn) return;
+    poll();
+  }, [isLoaded, isSignedIn, poll]);
+
+  /* ================= NAVIGATION ================= */
+  const onBack = () => {
+    stopPolling();
+    router.replace("/(tabs)/prePlanCalander");
+  };
+
+  const onReRecord = () => {
+    stopPolling();
+
+    if (!post_plan_id) {
+      Alert.alert("Error", "Post plan id not found.");
+      return;
+    }
+
+    router.replace({
+      pathname: "/meeting-recording",
+      params: {
+        post_plan_id: String(post_plan_id),
+        rerecord: "true",
+      },
+    });
+  };
+
+  /* ================= UI HELPERS ================= */
+  const Card = ({ title, children }: any) => (
+    <View style={styles.card}>
+      <Text style={styles.cardTitle}>{title}</Text>
+      {children}
+    </View>
+  );
 
   return (
-    <SafeAreaView style={styles.safe}>
+  <ImageBackground
+    source={BACKGROUND}
+    style={{ flex: 1 }}
+    resizeMode="cover"
+  >
+    <SafeAreaView style={[styles.safe, { backgroundColor: "transparent" }]}>
+      
       <View style={styles.header}>
-        <Image source={LOGO} style={styles.logo} />
-        <Text style={styles.headerTitle}>Meeting recording</Text>
+        <Pressable onPress={onBack} style={styles.backBtn}>
+          <Text style={styles.backTxt}>←</Text>
+        </Pressable>
+      
+        <Text style={styles.headerTitle}>Meeting Insights</Text>
       </View>
 
-      {completed ? (
-        <CompletedResultView resultData={safeResult} router={router} />
-      ) : (
-        <View style={styles.container}>
-          <View style={styles.row}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.label}>Job ID</Text>
-              <Text style={styles.jobIdText}>{jobId ?? "—"}</Text>
-            </View>
-
-            <View style={styles.controls}>
-              <TouchableOpacity
-                style={styles.smallBtn}
-                onPress={() => startPolling(jobId ?? "")}
-                disabled={polling || !jobId || isDone(status, progress) || isFailed(status)}
-              >
-                <Text style={styles.smallBtnTxt}>
-                  {polling ? "Polling..." : "Start Polling"}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.smallBtn, { marginLeft: 8 }]}
-                onPress={stopPolling}
-                disabled={!polling}
-              >
-                <Text style={styles.smallBtnTxt}>Stop Polling</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          <View style={styles.statusCard}>
-            <View style={styles.statusRow}>
-              <Text style={styles.statusLabel}>Status</Text>
-              <Text style={styles.statusValue}>
-                {status
-                  ? status.charAt(0).toUpperCase() + status.slice(1)
-                  : "Pending"}
-              </Text>
-            </View>
-
-            <View style={styles.statusRow}>
-              <Text style={styles.statusLabel}>Progress</Text>
-              <Text style={styles.statusValue}>
-                {progress === null ? "—" : `${progress}%`}
-              </Text>
-            </View>
-
-            {polling && (
-              <View style={{ marginTop: 10, alignItems: "center" }}>
-                <ActivityIndicator color="#0D47A1" />
-                <Text style={{ marginTop: 6, color: "#444" }}>
-                  Processing meeting audio...
-                </Text>
-              </View>
-            )}
-
-            {error && (
-              <View style={{ marginTop: 10 }}>
-                <Text style={styles.errorText}>Error: {error}</Text>
-              </View>
-            )}
-          </View>
-
-          <View style={{ marginTop: 20 }}>
-            <Text style={{ textAlign: "center", color: "#666" }}>
-              This page checks every 5 seconds and stops automatically when
-              processing completes or fails.
-            </Text>
-          </View>
+      {progress < 100 ? (
+        <View style={styles.loading}>
+          <Text style={styles.progressText}>{progress}%</Text>
+          <ActivityIndicator size="large" color="#1E4DB3" />
+          <Text style={styles.subText}>Analyzing meeting audio…</Text>
         </View>
+      ) : (
+        <ScrollView contentContainerStyle={styles.content}>
+          
+          <Pressable style={styles.rerecordBtn} onPress={onReRecord}>
+            <Text style={styles.rerecordTxt}>Re-record Meeting</Text>
+          </Pressable>
+
+          <Card title="Meeting Summary">
+            <Text style={styles.text}>{result.meetingSummary}</Text>
+          </Card>
+
+          <Card title="Active Speakers">
+            {result.activeSpeakers.map((s: any, i: number) => (
+              <View key={i} style={styles.listItem}>
+                <Text style={styles.bold}>
+                  {s.speaker_name} ({s.participation_percentage}%)
+                </Text>
+                <Text style={styles.text}>{s.contribution_type}</Text>
+              </View>
+            ))}
+          </Card>
+
+          <Card title="Engagement Metrics">
+            <Text style={styles.text}>
+              {result.engagementMetrics?.interaction_patterns}
+            </Text>
+          </Card>
+
+          <Card title="Additional Insights">
+            {Object.entries(result.additionalInsights).map(
+              ([key, values]: any) => (
+                <View key={key} style={{ marginBottom: 8 }}>
+                  <Text style={styles.bold}>{key.toUpperCase()}</Text>
+                  {values.map((v: string, i: number) => (
+                    <Text key={i} style={styles.text}>• {v}</Text>
+                  ))}
+                </View>
+              )
+            )}
+          </Card>
+
+          <Card title="Expertise Demonstrated">
+            {result.expertiseDemonstrated.map((e: any, i: number) => (
+              <Text key={i} style={styles.text}>
+                • {e.speaker} — {e.expertise_area}
+              </Text>
+            ))}
+          </Card>
+
+          <Card title="Positive Highlights">
+            {result.positiveHighlights.map((p: string, i: number) => (
+              <Text key={i} style={styles.text}>• {p}</Text>
+            ))}
+          </Card>
+
+        </ScrollView>
       )}
     </SafeAreaView>
-  );
+  </ImageBackground>
+);
+
 }
 
-// ===== Styles (Status / Polling) =====
+/* ================= STYLES ================= */
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#F6FAFF" },
-  header: { flexDirection: "row", alignItems: "center", padding: 14, backgroundColor: "#0D47A1" },
-  logo: { width: 28, height: 28, marginRight: 10, tintColor: "#fff" },
-  headerTitle: { color: "#fff", fontWeight: "800", fontSize: 18 },
-  container: { padding: 16, flex: 1 },
-  row: { flexDirection: "row", alignItems: "center", marginBottom: 12 },
-  label: { fontSize: 12, color: "#666" },
-  jobIdText: { fontSize: 14, color: "#15314a", fontWeight: "700", marginTop: 4 },
-  controls: { flexDirection: "row", alignItems: "center" },
-  smallBtn: {
-    backgroundColor: "#1E4DB3",
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 8,
+  safe: { flex: 1, backgroundColor: "transparent" },
+
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 14,
+    
   },
-  smallBtnTxt: { color: "#fff", fontWeight: "700", fontSize: 12 },
-  statusCard: {
-    backgroundColor: "#fff",
+  backBtn: { marginRight: 12 },
+  backTxt: { color: "#070606ff", fontSize: 22, fontWeight: "800" },
+  logo: { width: 28, height: 28, marginRight: 10, tintColor: "#fff" },
+  headerTitle: { color: "#010000ff", fontWeight: "800", fontSize: 18 },
+
+  loading: { flex: 1, justifyContent: "center", alignItems: "center" },
+  progressText: { fontSize: 32, fontWeight: "900", color: "#1E4DB3" },
+  subText: { marginTop: 10, color: "#e3dedeff" },
+
+  content: { padding: 16 },
+
+  rerecordBtn: {
+    backgroundColor: "#FFECEC",
+    borderWidth: 1,
+    borderColor: "#030101ff",
+    paddingVertical: 12,
     borderRadius: 12,
-    padding: 12,
+    marginBottom: 16,
+    alignItems: "center",
+  },
+  rerecordTxt: {
+    color: "#100c0cff",
+    fontWeight: "800",
+    fontSize: 14,
+  },
+
+  card: {
+    backgroundColor: "#fff",
+    padding: 16,
+    borderRadius: 14,
+    marginBottom: 16,
     borderWidth: 1,
     borderColor: "#e6f0ff",
   },
-  statusRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 6 },
-  statusLabel: { color: "#7f8b99", fontWeight: "700" },
-  statusValue: { color: "#15314a", fontWeight: "800" },
-  errorText: { color: "red", marginTop: 6 },
-});
-
-// ===== Styles (Completed View) =====
-const resultStyles = StyleSheet.create({
-  scrollContainer: { flex: 1, backgroundColor: "#15314A" },
-  scrollContent: { padding: 15, paddingBottom: 50 },
-  resultCard: {
-    backgroundColor: "#fff",
-    borderRadius: 15,
-    padding: 20,
-    paddingTop: 45,
-    position: "relative",
-    marginBottom: 20,
-  },
-  backButton: { position: "absolute", top: 15, left: 15, padding: 5 },
-  titleContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 15,
-    position: "relative",
-  },
-  crown: { fontSize: 18, marginHorizontal: 5 },
-  meetingTitle: {
-    fontSize: 18,
-    fontWeight: "900",
-    color: "#15314a",
-    textAlign: "center",
-    maxWidth: "70%",
-  },
-  editPill: {
-    position: "absolute",
-    right: 0,
-    backgroundColor: "#1E4DB3",
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  editPillText: { color: "#fff", fontWeight: "bold", fontSize: 16 },
-  sectionHeader: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#7f8b99",
-    marginTop: 15,
-    marginBottom: 5,
-  },
-  sectionContent: { fontSize: 14, color: "#15314a", lineHeight: 20 },
-  attendeesRow: { flexDirection: "row", justifyContent: "flex-start", marginTop: 5 },
-  attendeesColumn: { width: "50%", paddingRight: 10 },
-  attendeeName: { fontSize: 14, color: "#15314a", marginBottom: 3, fontWeight: "600" },
-  actionButtonGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "flex-start",
-    gap: 10,
-  },
-  actionPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#0D47A1",
-    paddingVertical: 10,
-    paddingHorizontal: 15,
-    borderRadius: 20,
-    minWidth: "45%",
-    justifyContent: "center",
-  },
-  actionPillIcon: { color: "#fff", fontSize: 10, marginRight: 5 },
-  actionPillText: {
-    color: "#fff",
+  cardTitle: {
+    fontSize: 16,
     fontWeight: "800",
-    fontSize: 14,
-    textTransform: "capitalize",
+    color: "#15314a",
+    marginBottom: 8,
   },
+
+  text: { fontSize: 14, color: "#333", lineHeight: 20 },
+  bold: { fontWeight: "700", color: "#15314a" },
+  listItem: { marginBottom: 8 },
 });

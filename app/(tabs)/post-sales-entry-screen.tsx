@@ -5,6 +5,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  ImageBackground,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -16,6 +17,7 @@ import {
   View,
 } from "react-native";
 import { useAuthApi } from "../hooks/authApi";
+const BACKGROUND = require("../../assets/images/background.png");
 
 function pad(n: number) {
   return String(n).padStart(2, "0");
@@ -160,7 +162,8 @@ export default function PostSalesEntryScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <ImageBackground source={BACKGROUND} style={{ flex: 1 }} resizeMode="cover">
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: "transparent" }]}>
       <Stack.Screen
         options={{
           title: "Post-Meeting Entry",
@@ -173,7 +176,7 @@ export default function PostSalesEntryScreen() {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <View style={styles.infoCard}>
-            <Pressable onPress={() => router.back()} style={styles.backButton}>
+            <Pressable onPress={() => router.replace("/(tabs)/prePlanCalander")} style={styles.backButton}>
               <Text style={styles.backArrow}>←</Text>
             </Pressable>
 
@@ -185,7 +188,7 @@ export default function PostSalesEntryScreen() {
             <Text style={styles.label}>Date (DD-MM-YYYY)</Text>
             <Pressable onPress={() => setShowPicker(true)} style={styles.dateInput}>
               <Text style={styles.dateInputText}>{date}</Text>
-              <Text style={styles.calendarEmoji}>📅</Text>
+              <Text style={styles.calendarEmoji}></Text>
             </Pressable>
             {showPicker && (
               <DateTimePicker value={dateObj} mode="date" display={Platform.OS === "ios" ? "spinner" : "default"} onChange={onSelectDate} />
@@ -230,9 +233,7 @@ export default function PostSalesEntryScreen() {
               onChangeText={setReview}
               textAlignVertical="top"
             />
-          </View>
-
-          <View style={{ alignItems: "center", marginTop: 18 }}>
+             <View style={{ alignItems: "center", marginTop: 18 }}>
             <Pressable
               onPress={handleSave}
               style={[styles.saveButton, (!canSubmit || loading) && styles.buttonDisabled]}
@@ -241,15 +242,19 @@ export default function PostSalesEntryScreen() {
               {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>Save Post-call</Text>}
             </Pressable>
           </View>
+          </View>
+
+          
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
+    </ImageBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: "#15314a" },
-  scrollContent: { flexGrow: 1, paddingBottom: 20 },
+  safeArea: { flex: 1, },
+  scrollContent: { flexGrow: 1, paddingBottom: 150 },
 
   infoCard: {
     backgroundColor: "#fff",
@@ -318,6 +323,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 50,
     borderRadius: 25,
   },
-  buttonDisabled: { opacity: 0.6 },
+  buttonDisabled: { backgroundColor: "#0D47A1", },
   saveText: { color: "#fff", fontSize: 17, fontWeight: "700" },
 });

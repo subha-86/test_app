@@ -1,11 +1,11 @@
 import { useRouter } from "expo-router";
-import React from "react";
 import { Image, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import welcomeImg from "../../assets/images/welcome_img.png";
-
 
 export default function Index() {
   const router = useRouter();
+
+  const BOT_URI =
+    "https://cdn-icons-png.flaticon.com/512/4712/4712027.png";
 
   return (
     <View style={styles.container}>
@@ -17,12 +17,13 @@ export default function Index() {
 
       {/* Subtitle */}
       <Text style={styles.subtitle}>
-        Track your progress, win achievements,{"\n"}and make every sale count 🏆
+        Track your progress, win achievements,{"\n"}
+        and make every sale count 🏆
       </Text>
 
-      {/* Illustration */}
+      {/* BOT Illustration (replaces welcome image) */}
       <Image
-        source={welcomeImg} // replace later
+        source={{ uri: BOT_URI }}
         style={styles.image}
         resizeMode="contain"
       />
@@ -55,17 +56,18 @@ const styles = StyleSheet.create({
     alignItems: "center",
     backgroundColor: "#fff",
     paddingHorizontal: 20,
-    paddingTop: 80,
+    paddingTop: 40,
+    marginTop: -30,
   },
   circle: {
-    width: 70,
-    height: 70,
+    width: 40,
+    height: 40,
     backgroundColor: "#0D47A1",
     borderRadius: 35,
-    marginBottom: 40,
+    marginBottom: 20,
   },
   title: {
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: "700",
     textAlign: "center",
     color: "#0D47A1",
@@ -80,13 +82,13 @@ const styles = StyleSheet.create({
   },
   image: {
     width: "100%",
-    height: 350,
+    height: 320,
     marginVertical: 20,
   },
   button: {
     backgroundColor: "#0D47A1",
     paddingVertical: 14,
-    paddingHorizontal: 60,
+    paddingHorizontal: 40,
     borderRadius: 30,
     marginTop: 10,
   },

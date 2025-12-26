@@ -2,15 +2,17 @@
 import { LinearGradient } from "expo-linear-gradient";
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
-  Image,
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View
+    ActivityIndicator,
+    Image,
+    ImageBackground,
+    SafeAreaView,
+    ScrollView,
+    StyleSheet,
+    Text,
+    View
 } from "react-native";
 import { useAuthApi } from "../hooks/authApi"; // adjust path if needed
+const BG = require("../../assets/images/background.png");
 
 type ApiRow = { salesperson: string | null; count: number };
 type ApiResp = {
@@ -24,7 +26,7 @@ type ApiResp = {
   error_message?: string | null;
 };
 
-const medalColors = ["#F7D74E", "#E85B64", "#F2A32B"];
+const medalColors = ["#091783ff", "#24297eff", "#324377ff"];
 
 // Reusable Component for List Items (rank >=4)
 const LeaderboardListItem: React.FC<{
@@ -36,7 +38,7 @@ const LeaderboardListItem: React.FC<{
   return (
     <View style={styles.listItemContainer}>
       <LinearGradient
-        colors={['#F7D74E', '#F2A32B']}
+        colors={[ '#262899ff','#2a3a82ff']}
         start={[0, 0]}
         end={[1, 0]}
         style={styles.rankGradient}
@@ -177,11 +179,12 @@ const LeaderBoard: React.FC = () => {
   }, [rows]);
 
   return (
+    <ImageBackground source={BG} style={{ flex: 1 }} resizeMode="cover">
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.header}>
         <Text style={styles.headerTitle}>LeaderBoard</Text>
         {count !== null && position !== null && (
-          <Text style={{ color: "#fff", marginTop: 4 }}>
+          <Text style={{ color: "#060505ff", marginTop: 4 }}>
             Your position: {position} / {count}
           </Text>
         )}
@@ -240,29 +243,29 @@ const LeaderBoard: React.FC = () => {
           </>
         )}
       </ScrollView>
-    </SafeAreaView>
+    </SafeAreaView></ImageBackground>
   );
 };
 
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#1E2B45',
+    backgroundColor: 'transparent',
   },
   header: {
     paddingVertical: 15,
     alignItems: 'center',
-    backgroundColor: '#1E2B45',
+    backgroundColor: '#6cbbfcff',
   },
   headerTitle: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#fff',
+    color: '#040303ff',
   },
   scrollContent: {
     flexGrow: 1,
-    backgroundColor: '#fff',
-    paddingBottom: 40,
+    backgroundColor: "transparent",
+    paddingBottom: 120,
   },
   tabContainer: {
     flexDirection: 'row',
@@ -358,7 +361,7 @@ const styles = StyleSheet.create({
   },
 
   listSection: {
-    backgroundColor: '#FFD700',
+    backgroundColor: '#0d0d29ff',
     marginHorizontal: 15,
     marginTop: -20,
     borderTopLeftRadius: 20,
@@ -393,7 +396,7 @@ const styles = StyleSheet.create({
   rankNumber: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#000',
+    color: '#ece7e7ff',
   },
   listItemImage: {
     width: 40,
@@ -415,7 +418,7 @@ const styles = StyleSheet.create({
   },
   listItemIndicator: {
     fontSize: 18,
-    color: '#F2A32B',
+    color: '#111a60ff',
   },
 });
 

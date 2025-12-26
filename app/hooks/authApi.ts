@@ -151,6 +151,9 @@ export function useAuthApi() {
     if (!isLoaded) throw new Error("Auth not loaded. Wait until Clerk finishes initializing.");
     return tryRequestWithRetry(() => api.delete(npath), "DELETE", npath).then((r) => r.data);
   }, [isLoaded, isSignedIn]);
-
-  return { get, post, put, del, api, isLoaded, isSignedIn };
+const patch = async (url: string, body?: any) => {
+  const res = await api.patch(url, body);
+  return res.data;
+};
+  return { get, post, patch, put, del, api, isLoaded, isSignedIn };
 }

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1073328773821",
+    "project_id": "sail-with-ai",
+    "storage_bucket": "sail-with-ai.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1073328773821:android:a798cfc0d43b86490535d4",
+        "android_client_info": {
+          "package_name": "com.Exaqube.SailWithAi"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDuJaLlJlDBPohYW6eVRq7halD4na1gx70"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

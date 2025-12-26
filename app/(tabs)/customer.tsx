@@ -1,11 +1,11 @@
 // app/(tabs)/customer.tsx
-import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import React, { JSX, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Dimensions,
   Image,
+  ImageBackground,
   SafeAreaView,
   ScrollView,
   StyleSheet,
@@ -15,6 +15,8 @@ import {
   View,
 } from "react-native";
 import { useAuthApi } from "../hooks/authApi";
+
+const BACKGROUND = require("../../assets/images/background.png");
 
 const W = Dimensions.get("window").width;
 
@@ -124,15 +126,29 @@ export default function Customer(): JSX.Element {
     });
   };
 
-  return (
-    <SafeAreaView style={styles.safe}>
-      <LinearGradient colors={["#0B3B7A", "#103E7E"]} style={styles.header}>
-        <Image source={require("../../assets/images/logo.png")} style={styles.logo} />
-        <TouchableOpacity activeOpacity={0.85} onPress={() => setSortBy((s) => (s === "interactions" ? "alphabetical" : "interactions"))}>
-          <Text style={styles.headerTitle}>Customer Details</Text>
-          <Text style={styles.headerSub}>{sortBy === "interactions" ? "Sorted by interactions" : "Sorted A→Z"}</Text>
-        </TouchableOpacity>
-      </LinearGradient>
+ return (
+  <ImageBackground
+    source={BACKGROUND}
+    style={{ flex: 1 }}
+    resizeMode="cover"
+  >
+    <SafeAreaView style={[styles.safe, { backgroundColor: "transparent" }]}>
+      
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={() =>
+          setSortBy((s) =>
+            s === "interactions" ? "alphabetical" : "interactions"
+          )
+        }
+      >
+        <Text style={styles.headerTitle}>Customer Details</Text>
+        <Text style={styles.headerSub}>
+          {sortBy === "interactions"
+            ? "Sorted by interactions"
+            : "Sorted A→Z"}
+        </Text>
+      </TouchableOpacity>
 
       <View style={styles.container}>
         {/* search */}
@@ -147,7 +163,10 @@ export default function Customer(): JSX.Element {
           />
         </View>
 
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 80 }}>
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: 80 }}
+        >
           {loading ? (
             <View style={styles.centered}>
               <ActivityIndicator size="large" color="#0B3B7A" />
@@ -158,41 +177,65 @@ export default function Customer(): JSX.Element {
             </View>
           ) : filtered.length === 0 ? (
             <View style={styles.centered}>
-              <Text style={{ color: "#5b6b80" }}>No customers found.</Text>
+              <Text style={{ color: "#5b6b80" }}>
+                No customers found.
+              </Text>
             </View>
           ) : (
             filtered.map((c, index) => (
-              <TouchableOpacity key={`${c.name}-${index}`} activeOpacity={0.88} onPress={() => onPressCustomer(c)}>
+              <TouchableOpacity
+                key={`${c.name}-${index}`}
+                activeOpacity={0.88}
+                onPress={() => onPressCustomer(c)}
+              >
                 <View style={styles.card}>
                   <View style={styles.leftIconWrap}>
-                    <Image source={require("../../assets/images/crown.png")} style={styles.crown} />
+                    
                     <Image
-                      source={{ uri: `https://i.pravatar.cc/150?img=${(index % 70) + 1}` }}
+                      source={{
+                        uri: `https://i.pravatar.cc/150?img=${
+                          (index % 70) + 1
+                        }`,
+                      }}
                       style={styles.avatar}
                     />
                   </View>
 
                   <View style={styles.textContainer}>
-                    <Text style={styles.customerName} numberOfLines={1}>
+                    <Text
+                      style={styles.customerName}
+                      numberOfLines={1}
+                    >
                       {c.name}
                     </Text>
 
                     <View style={styles.infoRow}>
                       <View style={styles.infoGroup}>
-                        <Text style={styles.entryLabel}>Interactions</Text>
+                        <Text style={styles.entryLabel}>
+                          Interactions
+                        </Text>
                         <View style={styles.circle}>
-                          <Text style={styles.circleText}>{c.interaction_count ?? 0}</Text>
+                          <Text style={styles.circleText}>
+                            {c.interaction_count ?? 0}
+                          </Text>
                         </View>
                       </View>
 
                       <View style={styles.infoGroup}>
                         <Text style={styles.entryLabel}>Prizes</Text>
-                        <Text style={styles.entryValue}>🪙 {c.prizes ?? 0}</Text>
+                        <Text style={styles.entryValue}>
+                          🪙 {c.prizes ?? 0}
+                        </Text>
                       </View>
 
                       <View style={styles.infoGroup}>
-                        <Image source={require("../../assets/images/diamond.png")} style={styles.smallIcon} />
-                        <Text style={styles.entryValue}>{c.diamonds ?? 0}</Text>
+                        <Image
+                          source={require("../../assets/images/diamond.png")}
+                          style={styles.smallIcon}
+                        />
+                        <Text style={styles.entryValue}>
+                          {c.diamonds ?? 0}
+                        </Text>
                       </View>
                     </View>
                   </View>
@@ -203,17 +246,20 @@ export default function Customer(): JSX.Element {
         </ScrollView>
       </View>
     </SafeAreaView>
-  );
+  </ImageBackground>
+);
+
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#071a3a" },
+  safe: { flex: 1, backgroundColor: "transparent" },
 
   header: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: 16,
+    paddingTop: 20,
   },
   logo: {
     position: "absolute",
@@ -222,12 +268,12 @@ const styles = StyleSheet.create({
     height: 34,
     tintColor: "#fff",
   },
-  headerTitle: { color: "#fff", fontWeight: "800", fontSize: 18, textAlign: "center" },
-  headerSub: { color: "#d5e5ff", fontSize: 11, textAlign: "center", marginTop: 2 },
+  headerTitle: { color: "#0f0e0eff", fontWeight: "800", fontSize: 25, textAlign: "center", paddingTop: 25},
+  headerSub: { color: "#090808ff", fontSize: 11, textAlign: "center", marginTop: 2 },
 
   container: {
     flex: 1,
-    backgroundColor: "#fff",
+    backgroundColor: "transparent",
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
     paddingTop: 14,

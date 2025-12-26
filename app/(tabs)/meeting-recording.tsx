@@ -1,77 +1,73 @@
 // app/meeting-recording.tsx
 import { MaterialIcons } from "@expo/vector-icons";
 import { Audio } from "expo-av";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    Image,
-    SafeAreaView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  ImageBackground,
+  SafeAreaView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View
 } from "react-native";
 import { useAuthApi } from "../hooks/authApi";
 
-const LOGO = require("../../assets/images/logo.png");
 const UPLOAD_LANG = "en";
+const BACKGROUND = require("../../assets/images/background.png");
 
 type StartResponse = {
-  session_id?: string | null;
+  success?: boolean;
   data?: {
-    success?: boolean;
-    message?: string;
     job_id?: string;
     jobId?: string;
-    status?: "pending" | "processing" | "completed" | "failed" | string;
+    message?: string;
   } | null;
-  success?: boolean;
-  execution_time?: number;
   error_message?: string | null;
 };
 
 export default function MeetingRecordingScreen() {
   const router = useRouter();
+  const { post_plan_id } = useLocalSearchParams<{ post_plan_id?: string }>();
   const { api, isLoaded, isSignedIn } = useAuthApi();
 
   const recordingRef = useRef<Audio.Recording | null>(null);
-  const isMountedRef = useRef(true);
+  const mountedRef = useRef(true);
 
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [durationMillis, setDurationMillis] = useState<number | null>(null);
 
-  // mount/unmount + audio mode
+  // ===== Audio mode =====
   useEffect(() => {
-    isMountedRef.current = true;
+    mountedRef.current = true;
+
     (async () => {
       try {
         await Audio.setAudioModeAsync({
           allowsRecordingIOS: true,
           playsInSilentModeIOS: true,
-          staysActiveInBackground: false,
           shouldDuckAndroid: true,
           playThroughEarpieceAndroid: false,
         });
       } catch (e) {
-        console.warn("Failed to set audio mode:", e);
+        console.warn("Audio mode error:", e);
       }
     })();
 
     return () => {
-      isMountedRef.current = false;
-      const rec = recordingRef.current;
-      if (rec) {
-        rec.stopAndUnloadAsync().catch(() => {});
+      mountedRef.current = false;
+      if (recordingRef.current) {
+        recordingRef.current.stopAndUnloadAsync().catch(() => {});
         recordingRef.current = null;
       }
     };
   }, []);
 
-  // High-quality recording preset
-  const RECORDING_OPTIONS_PRESET: Audio.RecordingOptions = {
+  // ===== Recording preset =====
+  const RECORDING_OPTIONS: Audio.RecordingOptions = {
     android: {
       extension: ".m4a",
       outputFormat: Audio.AndroidOutputFormat.MPEG_4,
@@ -81,12 +77,12 @@ export default function MeetingRecordingScreen() {
       bitRate: 128000,
     },
     ios: {
-        extension: ".m4a",
-        outputFormat: Audio.IOSOutputFormat.MPEG4AAC,
-        sampleRate: 44100,
-        numberOfChannels: 2,
-        bitRate: 128000,
-        audioQuality: 0
+      extension: ".m4a",
+      outputFormat: Audio.IOSOutputFormat.MPEG4AAC,
+      sampleRate: 44100,
+      numberOfChannels: 2,
+      bitRate: 128000,
+      audioQuality: 0,
     },
     web: {
       mimeType: "audio/webm",
@@ -94,261 +90,219 @@ export default function MeetingRecordingScreen() {
     },
   };
 
-  const pickNameAndMime = (uri: string) => {
-    const ext = uri.includes(".") ? uri.split(".").pop()?.toLowerCase() : undefined;
-    const safeExt = ext && ["m4a", "aac", "mp4", "caf"].includes(ext) ? ext : "m4a";
-    const mime = safeExt === "aac" ? "audio/aac" : "audio/mp4"; // m4a container => audio/mp4
-    return { name: `recording.${safeExt}`, mime };
-  };
-
+  // ===== Upload =====
   const uploadRecording = useCallback(async () => {
     try {
-      const rec = recordingRef.current;
-      if (!rec) return Alert.alert("No recording", "Record something first.");
-
-      const uri = rec.getURI();
-      if (!uri) return Alert.alert("Missing file", "Could not get recording file.");
-
-      if (!isSignedIn) {
-        if (isMountedRef.current) setIsProcessing(false);
-        return Alert.alert("Not signed in", "You must be signed in to upload.");
+      if (!post_plan_id) {
+        Alert.alert("Missing Plan ID", "post_plan_id not found");
+        return;
       }
 
-      if (isMountedRef.current) setIsProcessing(true);
+      const rec = recordingRef.current;
+      if (!rec) {
+        Alert.alert("No Recording", "Please record audio first");
+        return;
+      }
 
-      const { name, mime } = pickNameAndMime(uri);
+      const uri = rec.getURI();
+      if (!uri) {
+        Alert.alert("File Error", "Recording file missing");
+        return;
+      }
+
+      if (!isSignedIn) {
+        Alert.alert("Auth Error", "Please sign in again");
+        return;
+      }
+
+      setIsProcessing(true);
+
       const form = new FormData();
       form.append(
         "file",
         {
           uri,
-          name,
-          type: mime,
-        } as unknown as any
+          name: "meeting.m4a",
+          type: "audio/mp4",
+        } as any
       );
 
-      const path = `meeting_transcription/start?language=${encodeURIComponent(UPLOAD_LANG)}`;
+      const path = `meeting_transcription/start?language=${UPLOAD_LANG}&post_plan_id=${encodeURIComponent(
+        post_plan_id
+      )}`;
+
       const resp = await api.post(path, form, {
         headers: { "Content-Type": "multipart/form-data" },
       });
 
       const body: StartResponse = resp?.data ?? {};
-      const jobId = body?.data?.job_id ?? body?.data?.jobId ?? null;
+      const jobId = body?.data?.job_id ?? body?.data?.jobId;
 
-      // ✅ Only navigate if jobId exists
-
-      console.log("Upload response:", body);
-      console.log("Transcription job ID:", jobId);
-      if (jobId) {
-        router.push(
-          `/meeting-transcription-status?jobId=${encodeURIComponent(String(jobId))}`
+      if (!jobId) {
+        Alert.alert(
+          "Upload Failed",
+          body?.error_message || body?.data?.message || "No job id returned"
         );
-      } else {
-        const serverMsg =
-          body?.data?.message ||
-          body?.error_message ||
-          "Could not start transcription job.";
-        console.warn("Upload response without job id:", body);
-        Alert.alert("Upload Error", serverMsg);
-      }
-    } catch (e: any) {
-      console.error("Upload failed:", e);
-      Alert.alert("Upload failed", e?.message ?? "Network error while uploading.");
-    } finally {
-      if (isMountedRef.current) setIsProcessing(false);
-    }
-  }, [api, router, isSignedIn]);
-
-  const stopRecording = useCallback(
-    async (autoUpload = false) => {
-      const rec = recordingRef.current;
-      if (!rec) return;
-      if (isMountedRef.current) setIsProcessing(true);
-      try {
-        await rec.stopAndUnloadAsync();
-        const status = await rec.getStatusAsync();
-        if (isMountedRef.current) {
-          setDurationMillis(status.durationMillis ?? null);
-          setIsRecording(false);
-        }
-        if (autoUpload) {
-          setTimeout(() => {
-            if (isMountedRef.current) uploadRecording();
-          }, 100);
-        }
-      } catch (e: any) {
-        console.error("Stop recording failed:", e);
-        Alert.alert("Recording error", e?.message ?? "Could not stop recording.");
-      } finally {
-        if (!autoUpload && isMountedRef.current) setIsProcessing(false);
-      }
-    },
-    [uploadRecording]
-  );
-
-  const startRecording = useCallback(async () => {
-    if (!isLoaded) {
-      Alert.alert("Auth not ready", "Please wait a moment.");
-      return;
-    }
-    try {
-      const perm = await Audio.requestPermissionsAsync();
-      const granted = (perm as any).granted ?? (perm as any).status === "granted";
-      if (!granted) {
-        Alert.alert("Permission required", "Microphone permission is required to record.");
         return;
       }
 
-      if (isMountedRef.current) setIsProcessing(true);
+      // ✅ IMPORTANT FIX → pass job_id
+      router.replace(
+        `/meeting-transcription-status?job_id=${encodeURIComponent(
+          String(jobId)
+        )}`
+      );
+    } catch (e: any) {
+      console.error("Upload error:", e);
+      Alert.alert("Upload Failed", e?.message ?? "Network error");
+    } finally {
+      if (mountedRef.current) setIsProcessing(false);
+    }
+  }, [api, post_plan_id, router, isSignedIn]);
+
+  // ===== Start recording =====
+  const startRecording = useCallback(async () => {
+    if (!isLoaded) {
+      Alert.alert("Please wait", "Authentication loading...");
+      return;
+    }
+
+    try {
+      const perm = await Audio.requestPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert("Permission Required", "Microphone permission needed");
+        return;
+      }
+
+      setIsProcessing(true);
 
       const rec = new Audio.Recording();
-      await rec.prepareToRecordAsync(RECORDING_OPTIONS_PRESET);
+      await rec.prepareToRecordAsync(RECORDING_OPTIONS);
       await rec.startAsync();
+
       recordingRef.current = rec;
-      if (isMountedRef.current) {
-        setIsRecording(true);
-        setDurationMillis(null);
-      }
+      setIsRecording(true);
+      setDurationMillis(null);
     } catch (e: any) {
-      console.error("Start recording failed:", e);
-      Alert.alert("Recording error", e?.message ?? "Could not start recording.");
+      Alert.alert("Recording Error", e?.message ?? "Failed to start recording");
     } finally {
-      if (isMountedRef.current) setIsProcessing(false);
+      if (mountedRef.current) setIsProcessing(false);
     }
   }, [isLoaded]);
 
-  // Live mm:ss timer while recording
+  // ===== Stop recording =====
+  const stopRecording = useCallback(async () => {
+    const rec = recordingRef.current;
+    if (!rec) return;
+
+    setIsProcessing(true);
+    try {
+      await rec.stopAndUnloadAsync();
+      const status = await rec.getStatusAsync();
+      setDurationMillis(status.durationMillis ?? null);
+      setIsRecording(false);
+
+      setTimeout(uploadRecording, 200);
+    } catch (e: any) {
+      Alert.alert("Recording Error", e?.message ?? "Stop failed");
+    }
+  }, [uploadRecording]);
+
+  // ===== Timer =====
   useEffect(() => {
     if (!isRecording) return;
     const id = setInterval(async () => {
-      try {
-        const s = await recordingRef.current?.getStatusAsync();
-        if (s && "durationMillis" in s && isMountedRef.current) {
-          setDurationMillis(s.durationMillis ?? null);
-        }
-      } catch {}
+      const s = await recordingRef.current?.getStatusAsync();
+      if (s && "durationMillis" in s && mountedRef.current) {
+        setDurationMillis(s.durationMillis ?? null);
+      }
     }, 500);
     return () => clearInterval(id);
   }, [isRecording]);
 
   const mmss = (ms?: number | null) => {
-    if (ms === undefined || ms === null) return "";
-    const total = Math.floor(ms / 1000);
-    const m = Math.floor(total / 60).toString().padStart(2, "0");
-    const s = (total % 60).toString().padStart(2, "0");
-    return `${m}:${s}`;
+    if (!ms) return "";
+    const t = Math.floor(ms / 1000);
+    return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(
+      t % 60
+    ).padStart(2, "0")}`;
   };
 
-  const renderPrimary = () => {
-    if (isProcessing) return <ActivityIndicator color="#fff" />;
-    if (isRecording) return <Text style={styles.primaryBtnText}>Stop</Text>;
-    if (durationMillis) return <Text style={styles.primaryBtnText}>Record Again</Text>;
-    return <Text style={styles.primaryBtnText}>Record</Text>;
-  };
-
-  return (
-    <SafeAreaView style={styles.safe}>
+return (
+  <ImageBackground
+    source={BACKGROUND}
+    style={{ flex: 1 }}
+    resizeMode="cover"
+  >
+    <SafeAreaView style={[styles.safe, { backgroundColor: "transparent" }]}>
+      
       <View style={styles.header}>
-        <Image source={LOGO} style={styles.logo} />
         <Text style={styles.title}>Record Meeting</Text>
       </View>
 
       <View style={styles.container}>
         <View style={styles.center}>
-          <MaterialIcons name="mic" size={68} color="#1E4DB3" />
+          <MaterialIcons name="mic" size={70} color="#1E4DB3" />
 
           {!!durationMillis && (
-            <Text
-              style={{
-                marginTop: 10,
-                marginBottom: 6,
-                fontWeight: "700",
-                color: isRecording ? "#D9534F" : "#333",
-              }}
-            >
-              {mmss(durationMillis)}
-            </Text>
+            <Text style={styles.timer}>{mmss(durationMillis)}</Text>
           )}
 
           <Text style={styles.hint}>
-            {isRecording ? "Recording… speak now" : "Tap Record to create meeting audio"}
+            {isRecording ? "Recording… speak now" : "Tap Record to start"}
           </Text>
 
           <TouchableOpacity
-            style={[styles.primaryBtn, isRecording ? styles.primaryBtnRecording : null]}
-            onPress={async () => {
-              if (isProcessing) return;
-              if (isRecording) {
-                await stopRecording(true); // auto-upload on stop
-              } else {
-                await startRecording();
-              }
-            }}
+            style={[
+              styles.primaryBtn,
+              isRecording && styles.primaryBtnRecording,
+            ]}
+            onPress={isRecording ? stopRecording : startRecording}
             disabled={isProcessing}
           >
-            {renderPrimary()}
-          </TouchableOpacity>
-
-          {/* Uploading indicator after recording */}
-          {!isRecording && durationMillis && isProcessing && (
-            <View style={[styles.uploadBtn, { backgroundColor: "#1E4DB3" }]}>
+            {isProcessing ? (
               <ActivityIndicator color="#fff" />
-              <Text style={[styles.uploadBtnText, { marginLeft: 10 }]}>Uploading...</Text>
-            </View>
-          )}
-
-          {/* Discard when recording done and not processing */}
-          {!isRecording && durationMillis && !isProcessing && (
-            <TouchableOpacity
-              onPress={async () => {
-                try {
-                  const rec = recordingRef.current;
-                  if (rec) await rec.stopAndUnloadAsync().catch(() => {});
-                } catch {}
-                recordingRef.current = null;
-                setDurationMillis(null);
-                setIsRecording(false);
-              }}
-              style={styles.clearBtn}
-            >
-              <Text style={styles.clearBtnText}>Discard</Text>
-            </TouchableOpacity>
-          )}
+            ) : (
+              <Text style={styles.primaryBtnText}>
+                {isRecording ? "Stop" : "Record"}
+              </Text>
+            )}
+          </TouchableOpacity>
         </View>
       </View>
+
     </SafeAreaView>
-  );
+  </ImageBackground>
+);
+
 }
 
+// ===== Styles =====
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#F6FAFF" },
-  header: { flexDirection: "row", alignItems: "center", padding: 16, backgroundColor: "#0D47A1" },
+  safe: { flex: 1, backgroundColor:"transparent" },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 16,
+    backgroundColor: "transparent",
+  },
   logo: { width: 28, height: 28, marginRight: 10, tintColor: "#fff" },
-  title: { color: "#fff", fontWeight: "800", fontSize: 18 },
-  container: { flex: 1, padding: 24, justifyContent: "center" },
+  title: { color: "#0b0b0bff", fontWeight: "800", fontSize: 30, justifyContent: "center"},
+
+  container: { flex: 1, justifyContent: "center", padding: 24 },
   center: { alignItems: "center" },
-  hint: { color: "#666", marginBottom: 18, textAlign: "center" },
+
+  hint: { marginTop: 8, marginBottom: 18, color: "#666" },
+  timer: { fontWeight: "800", fontSize: 20, marginTop: 10 },
+
   primaryBtn: {
     backgroundColor: "#1E4DB3",
     paddingVertical: 14,
-    paddingHorizontal: 28,
-    borderRadius: 28,
+    paddingHorizontal: 30,
+    borderRadius: 30,
     minWidth: 180,
     alignItems: "center",
   },
   primaryBtnRecording: { backgroundColor: "#D9534F" },
   primaryBtnText: { color: "#fff", fontWeight: "800", fontSize: 16 },
-  uploadBtn: {
-    marginTop: 14,
-    backgroundColor: "#3F8CFF",
-    paddingVertical: 12,
-    paddingHorizontal: 18,
-    borderRadius: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  uploadBtnText: { color: "#fff", fontWeight: "700" },
-  clearBtn: { marginTop: 10 },
-  clearBtnText: { color: "#D9534F", fontWeight: "700" },
 });

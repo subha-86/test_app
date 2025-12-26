@@ -1,21 +1,22 @@
 // app/(tabs)/prePlanCalander.tsx
 import { useRouter } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Image,
+  Dimensions,
   Pressable,
   SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
-  View,
+  View
 } from "react-native";
 import { useAuthApi } from "../hooks/authApi";
 
-const LOGO = require("../../assets/images/logo.png");
-const ICON_MAIL = require("../../assets/images/Letter.png");
+import { ImageBackground } from "react-native";
+
+// const ICON_MAIL = require("../../assets/images/Letter.png");
+const BACKGROUND = require("../../assets/images/background.png");
 
 type MeetingRaw = string | Record<string, any>;
 
@@ -31,7 +32,12 @@ function formatDateDDMMYYYY(d: Date) {
   return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()}`;
 }
 
-// Try the date formats we have seen from the API
+function addDays(d: Date, days: number) {
+  const n = new Date(d);
+  n.setDate(n.getDate() + days);
+  return n;
+}
+
 function candidateDateKeys(d: Date) {
   const yyyy = d.getFullYear();
   const mm = pad(d.getMonth() + 1);
@@ -39,18 +45,18 @@ function candidateDateKeys(d: Date) {
   const M = String(d.getMonth() + 1);
   const D = String(d.getDate());
   return [
-    `${dd}-${mm}-${yyyy}`,    // 15-10-2025
-    `${D}-${M}-${yyyy}`,      // 15-10-2025 (no padding)
-    `${mm}-${dd}-${yyyy}`,    // 10-15-2025
-    `${yyyy}-${mm}-${dd}`,    // 2025-10-15
-    `${mm}-${dd}`,            // 10-15
-    `${dd}-${mm}`,            // 15-10
-    `${yyyy}-${M}-${D}`,      // 2025-10-15 (no padding)
-    `${M}-${D}-${yyyy}`,      // 10-15-2025 (no padding)
+    `${dd}-${mm}-${yyyy}`,
+    `${D}-${M}-${yyyy}`,
+    `${mm}-${dd}-${yyyy}`,
+    `${yyyy}-${mm}-${dd}`,
+    `${mm}-${dd}`,
+    `${dd}-${mm}`,
+    `${yyyy}-${M}-${D}`,
+    `${M}-${D}-${yyyy}`,
+    `${yyyy}-${mm}-${dd}`,
   ];
 }
 
-// Build a 7-day window starting from yesterday
 function buildSevenDayWindow(base: Date) {
   const arr: Date[] = [];
   const start = new Date(base);
@@ -63,24 +69,21 @@ function buildSevenDayWindow(base: Date) {
   return arr;
 }
 
-/** Extract a readable label from meeting item */
 function extractLabel(meeting: MeetingRaw) {
   if (typeof meeting === "string") return meeting;
   if (!meeting || typeof meeting !== "object") return String(meeting);
 
-  if (typeof meeting.customer === "string" && meeting.customer.trim()) return meeting.customer;
-  if (typeof meeting.name === "string" && meeting.name.trim()) return meeting.name;
-  if (typeof meeting.company === "string" && meeting.company.trim()) return meeting.company;
-  if (typeof meeting.title === "string" && meeting.title.trim()) return meeting.title;
+  if (typeof (meeting as any).customer === "string" && (meeting as any).customer.trim()) return (meeting as any).customer;
+  if (typeof (meeting as any).name === "string" && (meeting as any).name.trim()) return (meeting as any).name;
+  if (typeof (meeting as any).company === "string" && (meeting as any).company.trim()) return (meeting as any).company;
+  if (typeof (meeting as any).title === "string" && (meeting as any).title.trim()) return (meeting as any).title;
 
-  if (meeting.customer && typeof meeting.customer === "object") {
-    if (typeof meeting.customer.name === "string" && meeting.customer.name.trim())
-      return meeting.customer.name;
-    if (typeof meeting.customer.company === "string" && meeting.customer.company.trim())
-      return meeting.customer.company;
+  if ((meeting as any).customer && typeof (meeting as any).customer === "object") {
+    const cust = (meeting as any).customer;
+    if (typeof cust.name === "string" && cust.name.trim()) return cust.name;
+    if (typeof cust.company === "string" && cust.company.trim()) return cust.company;
   }
 
-  // fallback to short JSON
   try {
     const s = JSON.stringify(meeting);
     return s.length > 60 ? s.slice(0, 60) + "…" : s;
@@ -89,27 +92,33 @@ function extractLabel(meeting: MeetingRaw) {
   }
 }
 
-/** Extract boolean ai flag */
 function extractAiFlag(meeting: MeetingRaw) {
   if (typeof meeting === "string") return false;
   if (!meeting || typeof meeting !== "object") return false;
-  if (meeting.ai_generated === true) return true;
-  if (typeof meeting.ai_generated === "string") {
-    return meeting.ai_generated.toLowerCase() === "true";
-  }
+  const v = (meeting as any).ai_generated;
+  if (v === true) return true;
+  if (typeof v === "string") return v.toLowerCase() === "true";
   return false;
 }
 
-/**
- * Parse plan_time strings to a sortable numeric start time (minutes since midnight) and a display string.
- * Very tolerant: returns minutes|null and a display string.
- */
+function extractTimeFromMaybeDatetime(raw?: string): string | undefined {
+  if (!raw || typeof raw !== "string") return undefined;
+  const s = raw.trim();
+  const isoMatch = s.match(/\b(\d{4}-\d{2}-\d{2})[T\s]+(\d{1,2}:\d{2}(?::\d{2})?)(?:\.\d+)?(?:Z|[+\-]\d{2}:\d{2})?\b/);
+  if (isoMatch) return isoMatch[2];
+  const dtMatch = s.match(/\b(?:\d{4}[-/]\d{1,2}[-/]\d{1,2})\s+(\d{1,2}:\d{2}(?::\d{2})?)\b/);
+  if (dtMatch) return dtMatch[1];
+  const timeAny = s.match(/\b(\d{1,2}:\d{2}(?::\d{2})?)\b/);
+  if (timeAny) return timeAny[1];
+  return undefined;
+}
+
 function parsePlanTime(plan_time?: string): { minutes: number | null; display: string } {
   if (!plan_time || typeof plan_time !== "string") return { minutes: null, display: "—" };
   const raw = plan_time.trim();
-  const normalized = raw.replace(/\./g, "").replace(/\s+/g, " ").trim();
-
-  // match "11-12 AM" or "10:15-11:30 AM"
+  const timePart = extractTimeFromMaybeDatetime(raw);
+  const candidate = timePart ? timePart : raw;
+  const normalized = candidate.replace(/\./g, "").replace(/\s+/g, " ").trim();
   const rangeRe = /^(\d{1,2})(?::(\d{2}))?\s*[-–]\s*(\d{1,2})(?::(\d{2}))?\s*(AM|PM|am|pm)?$/i;
   const singleRe = /^(\d{1,2})(?::(\d{2}))?\s*(AM|PM|am|pm)?$/i;
   let m;
@@ -127,7 +136,6 @@ function parsePlanTime(plan_time?: string): { minutes: number | null; display: s
     const minutes = convertToMinutes(sh, sm, marker);
     return { minutes, display: formatDisplay(sh, sm, marker) ?? normalized };
   }
-
   const loose = normalized.match(/(\d{1,2})(?::(\d{2}))?.*(AM|PM|am|pm)?/i);
   if (loose) {
     const sh = Number(loose[1]);
@@ -136,7 +144,6 @@ function parsePlanTime(plan_time?: string): { minutes: number | null; display: s
     const minutes = convertToMinutes(sh, sm, marker);
     return { minutes, display: formatDisplay(sh, sm, marker) ?? normalized };
   }
-
   return { minutes: null, display: raw };
 }
 function convertToMinutes(hour: number, minute: number, marker?: string | null): number | null {
@@ -171,17 +178,77 @@ function formatDisplay(hour: number, minute: number, marker?: string | null): st
   return `${h12}:${pad(m)} ${suffix}`;
 }
 
+// Helper to format plan_time arrays/strings into an interval string like "8:00 AM — 11:00 AM"
+function formatPlanTimeInterval(plan_time: any): string {
+  if (!plan_time) return "—";
+  if (Array.isArray(plan_time) && plan_time.length > 0) {
+    const first = parsePlanTime(String(plan_time[0]));
+    const last = parsePlanTime(String(plan_time[plan_time.length - 1]));
+    if (first.display !== "—" && last.display !== "—") return `${first.display} — ${last.display}`;
+    if (first.display !== "—") return first.display;
+    return plan_time.map(String).join(" — ");
+  }
+  if (typeof plan_time === "string") {
+    const p = parsePlanTime(plan_time);
+    return p.display !== "—" ? p.display : plan_time;
+  }
+  try {
+    return String(plan_time);
+  } catch {
+    return "—";
+  }
+}
+
 export default function PrePlanCalander() {
   const { get, isLoaded, isSignedIn } = useAuthApi();
   const router = useRouter();
 
   const today = useMemo(() => new Date(), []);
-  const sevenDays = useMemo(() => buildSevenDayWindow(today), [today]);
 
+  const WINDOW_WIDTH = Dimensions.get("window").width;
+  const PAGE_WIDTH = WINDOW_WIDTH - 24;
+
+  const WEEKS_AROUND = 4;
+  const TOTAL_WEEKS = WEEKS_AROUND * 2 + 1;
+  const centerIndex = WEEKS_AROUND;
+
+  const weeks = useMemo(() => {
+    const arr: Date[][] = [];
+    for (let i = 0; i < TOTAL_WEEKS; i++) {
+      const offset = (i - centerIndex) * 7;
+      const base = addDays(today, offset);
+      arr.push(buildSevenDayWindow(base));
+    }
+    return arr;
+  }, [today]);
+
+  const [displayedWeekIndex, setDisplayedWeekIndex] = useState<number>(centerIndex);
   const [selectedDate, setSelectedDate] = useState<Date>(today);
   const [todaysMeetings, setTodaysMeetings] = useState<MeetingRaw[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  const scrollRef = useRef<ScrollView | null>(null);
+  const mountedRef = useRef(false);
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      setTimeout(() => {
+        scrollRef.current?.scrollTo({ x: centerIndex * PAGE_WIDTH, animated: false });
+      }, 0);
+    }
+    mountedRef.current = true;
+  }, [PAGE_WIDTH]);
+
+  const goBack = () => {
+    try {
+      router.replace("/(tabs)/prePlanCalander");
+    } catch {
+      router.replace("/(tabs)");
+    }
+  };
+
+
 
   const navigateToAddPlan = () => {
     router.push({
@@ -211,51 +278,51 @@ export default function PrePlanCalander() {
           const msg = resp?.error_message ?? "Server returned error while fetching calendar.";
           setTodaysMeetings([]);
           setError(msg);
+          setLoading(false);
           return;
         }
 
-        const cmAny = resp?.data?.calendar_meetings ?? resp?.data ?? {};
-        const cm = typeof cmAny === "object" && cmAny ? cmAny : {};
+        let payload = resp?.data ?? {};
+        if (payload?.calendar_meetings) payload = payload.calendar_meetings;
+        if (Array.isArray(payload)) {
+          setTodaysMeetings(payload);
+          setLoading(false);
+          return;
+        }
 
         const keys = candidateDateKeys(d);
         let found: MeetingRaw[] = [];
-
         for (const k of keys) {
-          if (Array.isArray(cm[k])) {
-            found = cm[k];
+          if (Array.isArray((payload as any)[k])) {
+            found = (payload as any)[k];
             break;
           }
         }
+        if (!found.length && Array.isArray((payload as any).meetings)) found = (payload as any).meetings;
+        if (!found.length && Array.isArray((payload as any).data)) found = (payload as any).data;
 
-        if (!found.length) {
+        if (!found.length && typeof payload === "object") {
+          const availableKeys = Object.keys(payload || {});
           const ddmmyyyy = `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()}`;
           const ddmm = `${pad(d.getDate())}-${pad(d.getMonth() + 1)}`;
           const mmdd = `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-          const availableKeys = Object.keys(cm || {});
-          if (availableKeys.includes(ddmmyyyy) && Array.isArray(cm[ddmmyyyy])) {
-            found = cm[ddmmyyyy];
-          } else if (availableKeys.includes(ddmm) && Array.isArray(cm[ddmm])) {
-            found = cm[ddmm];
-          } else if (availableKeys.includes(mmdd) && Array.isArray(cm[mmdd])) {
-            found = cm[mmdd];
-          } else {
-            for (const k of availableKeys) {
-              if (!k) continue;
-              const simple = String(k).trim();
-              if (
-                simple === ddmmyyyy ||
-                simple.endsWith(ddmmyyyy) ||
-                simple.includes(ddmmyyyy) ||
-                simple.endsWith(ddmm) ||
-                simple.includes(ddmm) ||
-                simple.endsWith(mmdd) ||
-                simple.includes(mmdd)
-              ) {
-                if (Array.isArray(cm[k])) {
-                  found = cm[k];
-                  break;
-                }
+          for (const k of availableKeys) {
+            if (!k) continue;
+            const simple = String(k).trim();
+            if (
+              simple === ddmmyyyy ||
+              simple.endsWith(ddmmyyyy) ||
+              simple.includes(ddmmyyyy) ||
+              simple.endsWith(ddmm) ||
+              simple.includes(ddmm) ||
+              simple.endsWith(mmdd) ||
+              simple.includes(mmdd) ||
+              simple === `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+            ) {
+              if (Array.isArray((payload as any)[k])) {
+                found = (payload as any)[k];
+                break;
               }
             }
           }
@@ -263,11 +330,10 @@ export default function PrePlanCalander() {
 
         if (!Array.isArray(found)) found = [];
 
-        // Sort by plan_time start (parsed)
         try {
           found.sort((a: any, b: any) => {
-            const pa = parsePlanTime(a?.plan_time);
-            const pb = parsePlanTime(b?.plan_time);
+            const pa = parsePlanTime(Array.isArray(a?.plan_time) ? String(a?.plan_time[0]) : a?.plan_time);
+            const pb = parsePlanTime(Array.isArray(b?.plan_time) ? String(b?.plan_time[0]) : b?.plan_time);
             const ma = pa.minutes;
             const mb = pb.minutes;
             if (ma === null && mb === null) return 0;
@@ -300,32 +366,35 @@ export default function PrePlanCalander() {
     fetchForDate(selectedDate);
   }, [isLoaded, isSignedIn, selectedDate, fetchForDate]);
 
-  // Meeting card — deterministic time/plan generator for display
   const MeetingCard = ({ meeting, idx }: { meeting: MeetingRaw; idx: number }) => {
     const label = extractLabel(meeting);
 
-    // derived display time from meeting.plan_time
-    const parsed = parsePlanTime(typeof meeting === "object" && meeting?.plan_time ? String(meeting.plan_time) : undefined);
-    const rawPlanTime = parsed.display || (idx % 3 === 0 ? "8:00 AM" : idx % 3 === 1 ? "11:00 AM" : "4:00 PM");
+    const rawPlanSource = typeof meeting === "object" && (meeting as any).plan_time ? (meeting as any).plan_time : undefined;
+    let timeOnly = "—";
+    if (Array.isArray(rawPlanSource) && rawPlanSource.length > 0) {
+      const t0 = parsePlanTime(String(rawPlanSource[0]));
+      const t1 = rawPlanSource.length > 1 ? parsePlanTime(String(rawPlanSource[rawPlanSource.length - 1])) : null;
+      if (t0.display !== "—" && t1 && t1.display !== "—") timeOnly = `${t0.display} — ${t1.display}`;
+      else if (t0.display !== "—") timeOnly = t0.display;
+      else timeOnly = rawPlanSource.map(String).join(" — ");
+    } else if (typeof rawPlanSource === "string") {
+      const parsed = parsePlanTime(rawPlanSource);
+      timeOnly = parsed.display && parsed.display !== "—" ? parsed.display : timeOnly;
+    } else {
+      timeOnly = (idx % 3 === 0 ? "8:00 AM" : idx % 3 === 1 ? "11:00 AM" : "4:00 PM");
+    }
 
     const planMode = typeof meeting === "object" && (meeting as any).plan_mode ? String((meeting as any).plan_mode) : (idx % 3 === 0 ? "Direct Meet" : idx % 3 === 1 ? "Phone" : "Business Meet");
     const isAI = extractAiFlag(meeting);
     const callstatus = (meeting && typeof meeting === "object" && (meeting as any).callstatus) || "";
     const isMet = typeof callstatus === "string" && callstatus.trim().toLowerCase() === "met";
 
-    // local expand state per card
-    const [expanded, setExpanded] = useState<boolean>(false);
+    const postPlanId = (typeof meeting === "object" && meeting) ? ((meeting as any).post_plan_id ?? "") : "";
+    const customerId = (typeof meeting === "object" && meeting) ? ((meeting as any).customer_id ?? "") : "";
 
-    // Navigation: send pre-plan id and other fields to post-sales-entry-screen
     const goToPostCall = () => {
       try {
         const meetingObj = (typeof meeting === "object" && meeting) ? meeting : { raw: meeting };
-        const postPlanId = (meetingObj as any).post_plan_id ?? "";
-        const customerId = (meetingObj as any).customer_id ?? "";
-        const notes = (meetingObj as any).notes ?? "";
-        const callstatusVal = (meetingObj as any).callstatus ?? "";
-
-        // Encode the full meeting object as a single param (safe)
         const encodedMeeting = encodeURIComponent(JSON.stringify(meetingObj));
 
         router.push({
@@ -334,11 +403,11 @@ export default function PrePlanCalander() {
             customer: label,
             date: formatDateDDMMYYYY(selectedDate),
             plan_mode: planMode,
-            plan_time: rawPlanTime,
-            callstatus: callstatusVal,
+            plan_time: timeOnly,
+            callstatus: (meetingObj as any).callstatus ?? "",
             post_plan_id: postPlanId,
-            customer_id: customerId,
-            notes: notes,
+            customer_id: (meetingObj as any).customer_id ?? "",
+            notes: (meetingObj as any).notes ?? "",
             meeting: encodedMeeting,
           },
         });
@@ -355,188 +424,267 @@ export default function PrePlanCalander() {
       }
     };
 
-    const renderDetails = () => {
-      if (typeof meeting === "string") {
-        return <Text style={styles.detailText}>Raw: {meeting}</Text>;
-      }
-      const parts: JSX.Element[] = [];
-      if ((meeting as any).customer) {
-        parts.push(
-          <Text key="cust" style={styles.detailText}>
-            Customer: {typeof (meeting as any).customer === "string" ? (meeting as any).customer : JSON.stringify((meeting as any).customer)}
-          </Text>
-        );
-      }
-      if ((meeting as any).callstatus) {
-        parts.push(
-          <Text key="status" style={styles.detailText}>
-            Status: {String((meeting as any).callstatus)}
-          </Text>
-        );
-      }
-      if ((meeting as any).plan_time) {
-        parts.push(
-          <Text key="ptime" style={styles.detailText}>
-            Planned: {String((meeting as any).plan_time)}
-          </Text>
-        );
-      }
-      if ((meeting as any).notes && typeof (meeting as any).notes === "string") {
-        parts.push(
-          <Text key="notes" style={styles.detailText}>
-            Notes: {(meeting as any).notes}
-          </Text>
-        );
-      }
+const goToRecording = async () => {
+  if (!postPlanId) return;
 
-      if (!parts.length) {
-        try {
-          const s = JSON.stringify(meeting, null, 2);
-          parts.push(
-            <Text key="raw" style={styles.detailText}>
-              {s.length > 500 ? s.slice(0, 500) + "…" : s}
-            </Text>
-          );
-        } catch {
-          parts.push(<Text key="raw" style={styles.detailText}>[No detailed fields]</Text>);
+  try {
+    const resp = await get(
+      `meeting_transcription/status?post_plan_id=${encodeURIComponent(
+        String(postPlanId)
+      )}`
+    );
+
+    // ❌ Not started / no transcription
+    if (!resp?.data || resp.data.success === false) {
+      router.push({
+        pathname: "/meeting-recording",
+        params: { post_plan_id: String(postPlanId) },
+      });
+      return;
+    }
+
+    // ✅ Transcription exists → go to status page
+    router.push({
+      pathname: "/meeting-transcription-status",
+      params: { post_plan_id: String(postPlanId) },
+    });
+  } catch (err) {
+    console.warn("Status check failed, fallback to recording:", err);
+
+    // ❌ API failure → fallback
+    router.push({
+      pathname: "/meeting-recording",
+      params: { post_plan_id: String(postPlanId) },
+    });
+  }
+};
+
+  const goToMailDraft = () => {
+  if (!postPlanId) return;
+
+  router.push({
+    pathname: "/mail-draft",
+    params: {
+      post_plan_id: String(postPlanId),
+    },
+  });
+};
+
+
+    const usedKeys = new Set<string>([
+      "customer",
+      "plan_mode",
+      "plan_time",
+      "ai_generated",
+      "callstatus",
+      "customer_id",
+      "post_plan_id",
+    ]);
+
+    const detailsOutside: Array<[string, string]> = [];
+    if (typeof meeting === "object" && meeting) {
+      try {
+        for (const [k, v] of Object.entries(meeting)) {
+          if (usedKeys.has(k)) continue;
+          let displayVal: string;
+          if (v === null || v === undefined) displayVal = "—";
+          else if (typeof v === "string") displayVal = v.trim() === "" ? "—" : v;
+          else {
+            try { displayVal = typeof v === "object" ? JSON.stringify(v) : String(v); } catch { displayVal = String(v); }
+          }
+          detailsOutside.push([k, displayVal]);
         }
+      } catch {
+        // ignore
       }
-      return parts;
-    };
+    }
 
     return (
-      <View style={styles.meetingWrapper}>
-        <View style={styles.timeColumn}>
-          <Text style={styles.timeText}>{rawPlanTime}</Text>
-          <View style={styles.timeLine} />
-        </View>
+      <View style={{ marginBottom: 12 }}>
+        <View style={styles.meetingWrapper}>
+          <View style={styles.timeColumn}>
+            <Text style={styles.timeText}>{timeOnly}</Text>
+          </View>
 
-        <TouchableOpacity
-          activeOpacity={0.9}
-          onPress={() => setExpanded((s) => !s)}
-          style={[
-            styles.card,
-            expanded && styles.cardExpanded,
-            isMet && styles.cardDone,
-          ]}
-        >
-          <View style={styles.cardRow}>
-            <Image source={ICON_MAIL} style={styles.cardIcon} />
-
-            <View style={styles.cardBody}>
-              <Text
-                style={styles.cardTitle}
-                numberOfLines={expanded ? undefined : 2}
-                ellipsizeMode="tail"
-                accessibilityRole="header"
-              >
-                Meeting with {label}
-              </Text>
-
-              <View style={styles.cardMeta}>
-                <View style={styles.smallDot} />
-                <Text style={styles.metaSmall} numberOfLines={1} ellipsizeMode="tail">
-                  {planMode}
-                </Text>
-                <View style={styles.etaIcon} />
-                <Text style={styles.metaSmall} numberOfLines={1} ellipsizeMode="tail">
-                  {rawPlanTime}
-                </Text>
+          <View style={[styles.card, isMet && styles.cardDone]}>
+            {/* Top row: image left (kept), spacer to preserve left column width */}
+            <View style={styles.cardRow}>
+              <View style={{ width: 92, alignItems: "center", marginRight: 12 }}>
+                {/* <Image source={ICON_MAIL} style={styles.cardIcon} /> */}
               </View>
-
-              {expanded ? (
-                <View style={styles.detailsBlock}>
-                  {renderDetails()}
-                </View>
-              ) : null}
+              <View style={{ flex: 1 }} />
+                 <View style={styles.endStatusWrap} pointerEvents="none">
+                {isMet ? (
+                  <View style={styles.doneBadge}><Text style={styles.doneBadgeTxt}>Done</Text></View>
+                ) : (
+                  <View style={isAI ? styles.aiBadge : styles.manualBadge}><Text style={styles.aiBadgeTxt}>{isAI ? "AI" : "Manual"}</Text></View>
+                )}
+              </View>
             </View>
 
-            {isMet ? (
-              <View style={styles.doneBadge}>
-                <Text style={styles.doneBadgeTxt}>Done</Text>
+            {/* Full-width block under image: meeting title + meta, with status at end */}
+            <View style={styles.fullUnderImageRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.cardTitle} accessibilityRole="header">
+                  Meeting with {extractLabel(meeting)} {customerId ? <Text style={{ fontSize: 13, color: "#7f8b99", fontWeight: "600" }}>({customerId})</Text> : null}
+                </Text>
+
+                <View style={[styles.cardMeta, { marginTop: 6 }]}>
+                  <View style={styles.smallDot} />
+                  <Text style={styles.metaSmall}>{planMode}</Text>
+
+                  {postPlanId ? (
+                    <>
+                      <View style={styles.smallDot} />
+                      <Text style={[styles.metaSmall, { fontWeight: "800" }]}>ID: {postPlanId}</Text>
+                    </>
+                  ) : null}
+                </View>
+
+                <View style={styles.cardMeta}>
+                  <View style={styles.smallDot} />
+                  <Text style={styles.metaSmall}>{timeOnly}</Text>
+                </View>
               </View>
-            ) : (
-              <View style={isAI ? styles.aiBadge : styles.manualBadge}>
-                <Text style={styles.aiBadgeTxt}>{isAI ? "AI" : "Manual"}</Text>
+
+           
+            </View>
+
+            {/* details under the full block */}
+            {detailsOutside.length > 0 && (
+              <View style={styles.detailsBlock}>
+                {detailsOutside.map(([k, v]) => (
+                  <View key={k} style={{ marginBottom: 6 }}>
+                    <Text style={styles.detailKey}>{k}</Text>
+                    <Text style={styles.detailText}>{v}</Text>
+                  </View>
+                ))}
               </View>
             )}
-          </View>
 
-          <View style={styles.cardFooter}>
-            {!isMet && (
-              <Pressable onPress={goToPostCall} style={styles.postCall}>
-                <View style={styles.sunIcon} />
-                <Text style={styles.postCallTxt}>Post-call</Text>
-              </Pressable>
-            )}
+            <View style={styles.cardFooter}>
+  {!isMet && (
+    <Pressable onPress={goToPostCall} style={styles.postCall}>
+      <View style={styles.sunIcon} />
+      <Text style={styles.postCallTxt}>Post-call</Text>
+    </Pressable>
+  )}
 
-            <Text style={styles.expandHint}>{expanded ? "Tap to collapse" : "Tap to expand"}</Text>
+  <View style={{ flexDirection: "row", alignItems: "center" }}>
+    {/* Recording */}
+    <Pressable
+      onPress={goToRecording}
+      disabled={!postPlanId}
+      style={({ pressed }) => [
+        styles.recordBtn,
+        !postPlanId && styles.recordBtnDisabled,
+        pressed && postPlanId ? { opacity: 0.75 } : {},
+      ]}
+    >
+      <Text style={styles.recordBtnTxt}>
+        {postPlanId ? "Recording" : "No recording"}
+      </Text>
+    </Pressable>
+
+    {/* Send Mail */}
+     {isMet && (
+   <Pressable
+  onPress={goToMailDraft}
+  disabled={!postPlanId}
+  style={({ pressed }) => [
+    styles.mailBtn,
+    !postPlanId && styles.mailBtnDisabled,
+    pressed && postPlanId ? { opacity: 0.75 } : {},
+  ]}
+>
+  <Text style={styles.mailBtnTxt}>Send Mail</Text>
+</Pressable>
+      )}
+  </View>
+</View>
+
           </View>
-        </TouchableOpacity>
+        </View>
       </View>
     );
+  };
+
+  const onSelectDay = (d: Date, weekIdx: number) => {
+    setSelectedDate(new Date(d));
+    setDisplayedWeekIndex(weekIdx);
+  };
+
+  const onWeekScrollEnd = (e: any) => {
+    const x = e.nativeEvent.contentOffset.x || 0;
+    const page = Math.round(x / PAGE_WIDTH);
+    if (page >= 0 && page < weeks.length) {
+      setDisplayedWeekIndex(page);
+      const week = weeks[page];
+      const inWeek = week.some((wd) => wd.toDateString() === selectedDate.toDateString());
+      if (!inWeek) setSelectedDate(week[0]);
+    }
   };
 
   const selectedDayShort = `${dayNamesShort[selectedDate.getDay()]} ${selectedDate.getDate()}`;
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={[styles.container, { backgroundColor: "#0D47A1" }]}>
-        {/* Top header */}
+    <ImageBackground
+    source={BACKGROUND}
+    style={{ flex: 1 }}
+    resizeMode="cover"
+  >
+    <SafeAreaView style={[styles.safe, { backgroundColor: "transparent" }]}>
+      <View style={[styles.container, { backgroundColor: "transparent" }]}>
         <View style={styles.header}>
-          <Image source={LOGO} style={styles.headerIcon} />
+          {/* <Pressable onPress={goBack} style={{ position: "absolute", left: 12, top: 6, zIndex: 20 }}>
+            <Text style={{ color: "#070606ff", fontSize: 20, fontWeight: "700" }}>←</Text>
+          </Pressable> */}
+
+         
           <Text style={styles.headerTitle}>Calendar</Text>
         </View>
 
-        {/* Month box + 7-day strip */}
         <View style={styles.monthBox}>
           <Text style={styles.monthBoxTitle}>
-            {monthNames[sevenDays[0].getMonth()]}
+            {monthNames[weeks[displayedWeekIndex][0].getMonth()]}
           </Text>
 
           <ScrollView
+            ref={scrollRef}
             horizontal
+            pagingEnabled
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.daysRow}
+            contentContainerStyle={{ paddingHorizontal: 12 }}
+            onMomentumScrollEnd={onWeekScrollEnd}
           >
-            {sevenDays.map((d) => {
-              const isSelected = d.toDateString() === selectedDate.toDateString();
+            {weeks.map((week, wi) => {
               return (
-                <Pressable
-                  key={d.toDateString()}
-                  onPress={() => setSelectedDate(d)}
-                  style={styles.dayPill}
-                >
-                  <Text
-                    style={[
-                      styles.dayLabel,
-                      isSelected && { fontWeight: "700" },
-                    ]}
-                  >
-                    {dayNamesShort[d.getDay()]}
-                  </Text>
-                  <View
-                    style={[
-                      styles.dayCircle,
-                      isSelected && styles.dayCircleSelected,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.dayNumber,
-                        isSelected && { color: "#0D47A1" },
-                      ]}
-                    >
-                      {d.getDate()}
-                    </Text>
+                <View key={wi} style={[styles.weekPage, { width: PAGE_WIDTH }]}>
+                  <View style={styles.daysRow}>
+                    {week.map((d) => {
+                      const isSelected = d.toDateString() === selectedDate.toDateString();
+                      return (
+                        <Pressable
+                          key={d.toDateString()}
+                          onPress={() => onSelectDay(d, wi)}
+                          style={styles.dayPill}
+                        >
+                          <Text style={[styles.dayLabel, isSelected && { fontWeight: "700", color: '#0d0b0bff' }]}>
+                            {dayNamesShort[d.getDay()]}
+                          </Text>
+                          <View style={[styles.dayCircle, isSelected && styles.dayCircleSelected]}>
+                            <Text style={[styles.dayNumber, isSelected && { color: "#0D47A1" }]}>{d.getDate()}</Text>
+                          </View>
+                        </Pressable>
+                      );
+                    })}
                   </View>
-                </Pressable>
+                </View>
               );
             })}
           </ScrollView>
         </View>
 
-        {/* Content area */}
         <View style={styles.contentArea}>
           <View style={styles.todoHeaderContainer}>
             <View style={styles.todoHeaderRow}>
@@ -554,13 +702,6 @@ export default function PrePlanCalander() {
                     {todaysMeetings.length} meetings
                   </Text>
                 </View>
-                <View
-                  style={[styles.todoBadge, { backgroundColor: "#e0edff" }]}
-                >
-                  <Text style={[styles.todoBadgeTxt, { color: "#1E4DB3" }]}>
-                    3 Tasks
-                  </Text>
-                </View>
 
                 <Pressable onPress={navigateToAddPlan} style={styles.addIcon}>
                   <Text style={styles.addIconTxt}>+</Text>
@@ -569,7 +710,6 @@ export default function PrePlanCalander() {
             </View>
           </View>
 
-          {/* Meetings list */}
           <View style={{ flex: 1 }}>
             {loading ? (
               <ActivityIndicator
@@ -584,7 +724,7 @@ export default function PrePlanCalander() {
                 No meetings for selected day.
               </Text>
             ) : (
-              <ScrollView contentContainerStyle={{ paddingBottom: 60 }}>
+              <ScrollView contentContainerStyle={{ paddingBottom: 150 }}>
                 {todaysMeetings.map((meeting, idx) => (
                   <MeetingCard
                     key={`${idx}-${String(extractLabel(meeting)).slice(0, 40)}`}
@@ -598,6 +738,7 @@ export default function PrePlanCalander() {
         </View>
       </View>
     </SafeAreaView>
+    </ImageBackground>
   );
 }
 
@@ -627,7 +768,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   headerIcon: { width: 36, height: 36, tintColor: "#fff" },
-  headerTitle: { fontSize: 30, fontWeight: "800", color: "#fff" },
+  headerTitle: { fontSize: 30, fontWeight: "800", color: "#161010ff" },
 
   monthBox: {
     padding: 10,
@@ -636,18 +777,22 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   monthBoxTitle: {
-    color: "#fff",
+    color: "#0b0b0bff",
     fontWeight: "700",
     marginBottom: 8,
     fontSize: 16,
   },
+  weekPage: {
+    justifyContent: "center",
+  },
   daysRow: {
     flexDirection: "row",
     justifyContent: "space-between",
+    alignItems: "center",
     paddingVertical: 5,
   },
   dayPill: { alignItems: "center", marginHorizontal: 3 },
-  dayLabel: { fontSize: 12, color: "#cfe3ff" },
+  dayLabel: { fontSize: 12, color: "#030304ff" },
   dayCircle: {
     width: 40,
     height: 40,
@@ -665,7 +810,6 @@ const styles = StyleSheet.create({
   },
   dayNumber: { fontWeight: "700", color: "#fff" },
 
-  // To-do header
   todoHeaderContainer: { flexDirection: "column", marginBottom: 12 },
   todoHeaderRow: {
     flexDirection: "row",
@@ -699,7 +843,6 @@ const styles = StyleSheet.create({
   },
   todoBadgeTxt: { color: "#fff", fontWeight: "700", fontSize: 13 },
 
-  // Add (+) button
   addIcon: {
     backgroundColor: "#1E4DB3",
     width: 36,
@@ -711,45 +854,35 @@ const styles = StyleSheet.create({
   },
   addIconTxt: { color: "#fff", fontSize: 20, fontWeight: "700" },
 
-  // Meeting card visuals
   meetingWrapper: {
     flexDirection: "row",
     alignItems: "flex-start",
     marginTop: 12,
     paddingHorizontal: 2,
   },
-  timeColumn: { width: 92, alignItems: "flex-start", paddingTop: 0 },
-  timeText: { color: "#6f7a88", fontWeight: "700", fontSize: 12, marginTop: 6 },
-  timeLine: {
-    position: "absolute",
-    left: 44,
-    top: 10,
-    width: 2,
-    backgroundColor: "#e6f0ff",
-    height: "100%",
-    zIndex: -1,
-  },
+  timeColumn: { width: 72, alignItems: "flex-start", paddingTop: 0 },
+  timeText: { color: "#eaebecff", fontWeight: "700", fontSize: 13, marginTop: 6 },
 
   card: {
     flex: 1,
     backgroundColor: "#fff",
     borderRadius: 12,
-    padding: 10,
+    padding: 12,
     borderWidth: 1,
     borderColor: "#e6f0ff",
     overflow: "hidden",
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    elevation: 3,
   },
   cardDone: {
     backgroundColor: "#F3FFF6",
     borderColor: "#DFF6E8",
   },
-  cardExpanded: {
-    backgroundColor: "#fbfdff",
-    borderColor: "#cfe3ff",
-    paddingBottom: 14,
-  },
-  cardRow: { flexDirection: "row", alignItems: "center" },
-  cardIcon: { width: 40, height: 40, marginRight: 10, flexShrink: 0 },
+  cardRow: { flexDirection: "row", alignItems: "flex-start" },
+  cardIcon: { width: 44, height: 44, marginBottom: 6, flexShrink: 0 },
   cardBody: {
     flex: 1,
     minWidth: 0,
@@ -757,36 +890,36 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     fontWeight: "800",
-    fontSize: 15,
+    fontSize: 16,
     color: "#15314a",
     flexShrink: 1,
   },
-  cardMeta: { flexDirection: "row", alignItems: "center", marginTop: 6 },
+  cardMeta: { flexDirection: "row", alignItems: "center", marginTop: 8 },
   smallDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
     backgroundColor: "#0D47A1",
-    marginRight: 6,
+    marginRight: 8,
   },
-  metaSmall: { color: "#7f8b99", fontSize: 12, marginRight: 8, flexShrink: 1 },
-  etaIcon: { width: 10, height: 10, backgroundColor: "#a0a8b3", marginRight: 6 },
+  metaSmall: { color: "#153e6dff", fontSize: 12, marginRight: 10, flexShrink: 1 },
 
   detailsBlock: {
-    marginTop: 10,
+    marginTop: 12,
     backgroundColor: "#f6fbff",
-    padding: 8,
+    padding: 10,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: "#e6f0ff",
   },
-  detailText: { color: "#435163", fontSize: 13, marginBottom: 4 },
+  detailKey: { fontSize: 12, fontWeight: '700', color: '#345' },
+  detailText: { color: "#c7cdd4ff", fontSize: 13, marginBottom: 4 },
 
   cardFooter: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginTop: 10,
+    marginTop: 12,
     paddingHorizontal: 5,
   },
   aiBadge: {
@@ -824,12 +957,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     backgroundColor: "#fff7e6",
     borderRadius: 16,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderWidth: 1,
     borderColor: "#f0d87a",
   },
-  postCallTxt: { color: "#8a6b00", fontWeight: "700", fontSize: 12 },
+  postCallTxt: { color: "#8a6b00", fontWeight: "700", fontSize: 13 },
   sunIcon: {
     width: 10,
     height: 10,
@@ -838,8 +971,41 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
 
+  recordBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: '#1E4DB3',
+  },
+  recordBtnDisabled: {
+    backgroundColor: '#d6e0f6',
+  },
+  recordBtnTxt: { color: '#fff', fontWeight: '800' },
+
   expandHint: { color: "#7f8b99", fontSize: 12 },
 
   errorText: { color: "red", textAlign: "center", marginTop: 20 },
   emptyText: { color: "#666", textAlign: "center", marginTop: 20 },
+
+  fullUnderImageRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    marginTop: 12,
+  },
+  endStatusWrap: { justifyContent: "center", marginLeft: 12 },
+
+  mailBtn: {
+  paddingHorizontal: 14,
+  paddingVertical: 8,
+  borderRadius: 14,
+  backgroundColor: "#2E7D32",
+  marginLeft: 8,
+},
+mailBtnDisabled: {
+  backgroundColor: "#cfe6d3",
+},
+mailBtnTxt: {
+  color: "#fff",
+  fontWeight: "800",
+},
 });

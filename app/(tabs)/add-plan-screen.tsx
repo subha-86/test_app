@@ -1,23 +1,24 @@
-// app/post-sales-entry-screen.tsx
-
+// app/add-plan-screen.tsx
 import DateTimePicker, { DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    KeyboardAvoidingView,
-    Platform,
-    Pressable,
-    SafeAreaView,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  ImageBackground,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { useAuthApi } from "../hooks/authApi";
+const background = require("../../assets/images/background.png");
 
 function pad(n: number) {
   return String(n).padStart(2, "0");
@@ -36,6 +37,7 @@ function parseDDMMYYYY(s?: string): Date | null {
 
 // allowed plan modes
 const PLAN_MODES = [
+  "Online",
   "Business Entertainment",
   "Business Courtesy",
   "Direct Meet",
@@ -43,43 +45,154 @@ const PLAN_MODES = [
 ] as const;
 type PlanMode = (typeof PLAN_MODES)[number];
 
-// map UI label -> API slug
-const PLAN_MODE_SLUG: Record<PlanMode, string> = {
-  "Business Entertainment": "business_entertainment",
-  "Business Courtesy": "business_courtesy",
-  "Direct Meet": "direct",
-  "Phone": "phone",
+// map UI label -> API integer
+const PLAN_MODE_MAPPING: Record<string, number> = {
+  "Online": 1,
+  "Business Entertainment": 5,
+  "Business Courtesy": 4,
+  "Direct Meet": 2,
+  "Phone": 3,
 };
+
+// reverse mapping: number -> label
+const PLAN_MODE_LABEL_FROM_NUMBER: Record<number, string> = {
+  1: "Online",
+  2: "Direct Meet",
+  3: "Phone",
+  4: "Business Courtesy",
+  5: "Business Entertainment",
+};
+
+/** parse "HH:MM" or "HH:MM:SS" -> Date (today + time) */
+function parseTimeStringToDate(s?: string): Date | null {
+  if (!s) return null;
+  const m = s.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  const ss = m[3] ? Number(m[3]) : 0;
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return null;
+  const d = new Date();
+  d.setHours(hh, mm, ss, 0);
+  return d;
+}
+
+/** parse time range param like '["10:30:00","11:30:00")' or simple bracketed/comma string */
+function parseTimeRangeParam(rangeStr?: string): [Date | null, Date | null] {
+  if (!rangeStr) return [null, null];
+  const m = rangeStr.match(/"([^"]+)"\s*,\s*"([^"]+)"/);
+  if (m) {
+    return [parseTimeStringToDate(m[1]) ?? null, parseTimeStringToDate(m[2]) ?? null];
+  }
+  const parts = rangeStr.replace(/[\[\]\(\)\s]/g, "").split(",");
+  if (parts.length >= 2) {
+    return [parseTimeStringToDate(parts[0]) ?? null, parseTimeStringToDate(parts[1]) ?? null];
+  }
+  return [null, null];
+}
 
 export default function PostSalesEntryScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ customer?: string; date?: string; plan_mode?: string }>();
-  // NOTE: we need `get` for the /calendar/add-meeting GET request
-  const { get, isLoaded } = useAuthApi();
+  // accept params including ai_generated and suggestion_id and optional time/notes
+  const params = useLocalSearchParams<{
+    customer?: string;
+    date?: string;
+    plan_mode?: string;
+    suggestion_id?: string;
+    ai_generated?: string;
+    start_time?: string;
+    end_time?: string;
+    time?: string;
+    notes?: string;
+    review?: string;
+  }>();
+  const { get, post, patch, isLoaded } = useAuthApi();
 
-  // --- Patch initial values from params safely ---
+  // --- derive "initial" values from params (used for first render and for syncing below) ---
   const initialCustomer = typeof params.customer === "string" ? params.customer : "";
   const initialPlanModeRaw = typeof params.plan_mode === "string" ? params.plan_mode : "";
-  const initialPlanMode = PLAN_MODES.includes(initialPlanModeRaw as PlanMode) ? (initialPlanModeRaw as PlanMode) : "";
+
+  let initialPlanMode = "";
+  if (initialPlanModeRaw) {
+    const asNum = Number(initialPlanModeRaw);
+    if (!Number.isNaN(asNum) && PLAN_MODE_LABEL_FROM_NUMBER[asNum]) {
+      initialPlanMode = PLAN_MODE_LABEL_FROM_NUMBER[asNum];
+    } else if (PLAN_MODES.includes(initialPlanModeRaw as PlanMode)) {
+      initialPlanMode = initialPlanModeRaw;
+    } else {
+      const found = (PLAN_MODES as readonly string[]).find((m) => m.toLowerCase() === initialPlanModeRaw.toLowerCase());
+      if (found) initialPlanMode = found;
+    }
+  }
+
   const initialDateObj = parseDDMMYYYY(params.date ?? "") ?? new Date();
   const initialDate = formatDateDDMMYYYY(initialDateObj);
 
-  // State (prefilled if params present)
+  // parse times/notes from params (but we'll sync into state in useEffect as well)
+  const [paramStartFromRange, paramEndFromRange] = parseTimeRangeParam(typeof params.time === "string" ? params.time : undefined);
+  const paramStartSimple = paramStartFromRange ?? parseTimeStringToDate(typeof params.start_time === "string" ? params.start_time : undefined);
+  const paramEndSimple = paramEndFromRange ?? parseTimeStringToDate(typeof params.end_time === "string" ? params.end_time : undefined);
+  const initialReview = (typeof params.notes === "string" && params.notes) ? params.notes : (typeof params.review === "string" ? params.review : "");
+
+  // ----- UI state (will be kept in sync with params on every params change) -----
   const [customer, setCustomer] = useState<string>(initialCustomer);
   const [planMode, setPlanMode] = useState<string>(initialPlanMode);
   const [showPlanOptions, setShowPlanOptions] = useState<boolean>(false);
-  const [review, setReview] = useState<string>("");
+  const [review, setReview] = useState<string>(initialReview);
 
-  // Optional time string (e.g., "10:30 am")
-  const [timeStr, setTimeStr] = useState<string>("");
+  const defaultStart = new Date();
+  defaultStart.setHours(10, 30, 0, 0);
+
+  const [startTimeObj, setStartTimeObj] = useState<Date>(paramStartSimple ?? defaultStart);
+  const [endTimeObj, setEndTimeObj] = useState<Date>(paramEndSimple ?? new Date((paramStartSimple ?? defaultStart).getTime() + 60 * 60 * 1000));
+  const [showStartPicker, setShowStartPicker] = useState<boolean>(false);
+  const [showEndPicker, setShowEndPicker] = useState<boolean>(false);
 
   const [dateObj, setDateObj] = useState<Date>(initialDateObj);
   const [date, setDate] = useState<string>(initialDate);
   const [showPicker, setShowPicker] = useState<boolean>(false);
 
+  // suggestionId and aiGenerated must be stateful so changes reflect when params change (no remount)
+  const [suggestionIdState, setSuggestionIdState] = useState<string | undefined>(typeof params.suggestion_id === "string" ? params.suggestion_id : undefined);
+  const aiGeneratedFromParam = typeof params.ai_generated === "string" ? params.ai_generated === "true" : undefined;
+  const [aiGeneratedState, setAiGeneratedState] = useState<boolean>(aiGeneratedFromParam === undefined ? (suggestionIdState ? true : false) : aiGeneratedFromParam);
+
   const [loading, setLoading] = useState<boolean>(false);
 
-  // canSubmit requires planMode to be one of the allowed values (UI) and customer/date present
+  // --- SYNC: whenever params change, update component state so navigator push with new queries updates fields ---
+  useEffect(() => {
+    // customer / planMode / date
+    setCustomer(initialCustomer);
+    setPlanMode(initialPlanMode);
+    const newDateObj = parseDDMMYYYY(params.date ?? "") ?? new Date();
+    setDateObj(newDateObj);
+    setDate(formatDateDDMMYYYY(newDateObj));
+
+    // times: parse again from params (time / start_time / end_time)
+    const [pStartFromRange, pEndFromRange] = parseTimeRangeParam(typeof params.time === "string" ? params.time : undefined);
+    const pStart = pStartFromRange ?? parseTimeStringToDate(typeof params.start_time === "string" ? params.start_time : undefined);
+    const pEnd = pEndFromRange ?? parseTimeStringToDate(typeof params.end_time === "string" ? params.end_time : undefined);
+
+    if (pStart) setStartTimeObj(pStart);
+    else setStartTimeObj(defaultStart);
+
+    if (pEnd) {
+      setEndTimeObj(pEnd);
+    } else {
+      setEndTimeObj(new Date((pStart ?? defaultStart).getTime() + 60 * 60 * 1000));
+    }
+
+    // notes / review
+    const newReview = (typeof params.notes === "string" && params.notes) ? params.notes : (typeof params.review === "string" ? params.review : "");
+    setReview(newReview);
+
+    // suggestion id and ai_generated
+    setSuggestionIdState(typeof params.suggestion_id === "string" ? params.suggestion_id : undefined);
+    const explicitAIGen = typeof params.ai_generated === "string" ? params.ai_generated === "true" : undefined;
+    setAiGeneratedState(explicitAIGen === undefined ? (typeof params.suggestion_id === "string" ? true : false) : explicitAIGen);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(params)]); // stringify so that shallow-equality doesn't block updates
+
   const canSubmit = useMemo(
     () =>
       customer.trim() !== "" &&
@@ -96,7 +209,23 @@ export default function PostSalesEntryScreen() {
     }
   };
 
-  // Robust back handler: tries router.back(), then safe fallback
+  const onStartTimeChange = (_evt: DateTimePickerEvent, selected?: Date) => {
+    if (Platform.OS === "android") setShowStartPicker(false);
+    if (selected) {
+      setStartTimeObj(selected);
+      if (endTimeObj.getTime() < selected.getTime()) {
+        setEndTimeObj(new Date(selected.getTime()));
+      }
+    }
+  };
+
+  const onEndTimeChange = (_evt: DateTimePickerEvent, selected?: Date) => {
+    if (Platform.OS === "android") setShowEndPicker(false);
+    if (selected) {
+      setEndTimeObj(selected);
+    }
+  };
+
   const handleBack = () => {
     if (router?.canGoBack && router.canGoBack()) {
       router.back();
@@ -105,12 +234,22 @@ export default function PostSalesEntryScreen() {
     router.replace("/(tabs)");
   };
 
-  // Build date param the API expects: "DD-MM-YYYY" or "DD-MM-YYYY , 10:30 am"
-  const buildDateParam = (d: string, t?: string) => {
-    if (!t || !t.trim()) return d;
-    // normalize spacing around comma to match example (space, comma, space)
-    return `${d} , ${t.trim()}`;
+  const buildTSRange = (start: Date, end: Date) => {
+    const s = `${pad(start.getHours())}:${pad(start.getMinutes())}:00`;
+    const e = `${pad(end.getHours())}:${pad(end.getMinutes())}:00`;
+    return `["${s}","${e}")`;
   };
+
+  // After successful meeting add, optionally mark suggestion consumed (if suggestionIdState present)
+  async function markSuggestionConsumed(sugId?: string) {
+    if (!sugId) return;
+    try {
+      const path = `suggestions/consume?suggestion_id=${encodeURIComponent(sugId)}`;
+      await patch(path, undefined as unknown as any);
+    } catch (err) {
+      console.warn("Failed to mark suggestion consumed:", err);
+    }
+  }
 
   const handleSave = async () => {
     if (!isLoaded) {
@@ -123,39 +262,53 @@ export default function PostSalesEntryScreen() {
       return;
     }
 
-    // validate date format basic check
     const dateFormat = /^\d{2}-\d{2}-\d{4}$/;
     if (!dateFormat.test(date)) {
       Alert.alert("Invalid Date", "Use DD-MM-YYYY (e.g., 15-10-2025).");
       return;
     }
 
-    // Map plan mode to API slug
-    const selectedPlanMode = (planMode as PlanMode);
-    const planModeSlug = PLAN_MODE_SLUG[selectedPlanMode] ?? selectedPlanMode.toLowerCase();
+    if (endTimeObj.getTime() < startTimeObj.getTime()) {
+      Alert.alert("Invalid Time", "End time cannot be earlier than start time.");
+      return;
+    }
+
+    const selectedPlanMode = PLAN_MODE_MAPPING[planMode] ?? null;
+    if (!selectedPlanMode) {
+      Alert.alert("Invalid Plan Mode", "Select a valid plan mode.");
+      return;
+    }
 
     setLoading(true);
 
     try {
-      const dateParam = buildDateParam(date, timeStr);
+      const timeRange = buildTSRange(startTimeObj, endTimeObj);
+      const aiGeneratedValue = aiGeneratedState ? "true" : "false";
 
-      // Build query exactly like example: customer, date (may include time), plan_mode, ai_generated=false
-      const qs = [
+      const qsParts = [
         `customer=${encodeURIComponent(customer)}`,
-        `date=${encodeURIComponent(dateParam)}`,
-        `plan_mode=${encodeURIComponent(planModeSlug)}`,
-        `ai_generated=false`,
-      ].join("&");
-
+        `date=${encodeURIComponent(date)}`,
+        `plan_mode=${encodeURIComponent(String(selectedPlanMode))}`,
+        `time=${encodeURIComponent(timeRange)}`,
+        `ai_generated=${encodeURIComponent(aiGeneratedValue)}`,
+      ];
+      const qs = qsParts.join("&");
       const path = `/calendar/add-meeting?${qs}`;
 
-      // Use GET as per your example
-      const resp = await get(path);
+      const resp = await post(path);
 
-      // If API returns success flag, show success; otherwise show error
       if (resp?.success) {
-        Alert.alert("✅ Saved", "Meeting added to pre-plan calendar.");
-        // navigate back to calendar / tabs
+        const details = resp?.data?.details;
+        const planId = Array.isArray(details) && details[0]?.post_plan_id ? details[0].post_plan_id : null;
+
+        // mark suggestion consumed if present
+        if (suggestionIdState) {
+          await markSuggestionConsumed(suggestionIdState);
+        }
+
+        Alert.alert("✅ Saved", planId ? `Meeting added (${planId})` : "Meeting added to calendar.");
+
+        // navigate back and clear form (replace clears this instance)
         router.replace("/(tabs)");
       } else {
         const msg = resp?.error_message || JSON.stringify(resp?.data) || "Failed to add meeting";
@@ -175,8 +328,12 @@ export default function PostSalesEntryScreen() {
     setShowPlanOptions(false);
   };
 
+  const timeToString = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <ImageBackground source={background} style={styles.bg}>
+  <SafeAreaView style={styles.safeArea}>
+
       <Stack.Screen
         options={{
           title: "Add Pre-Plan Meeting",
@@ -199,12 +356,11 @@ export default function PostSalesEntryScreen() {
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-          {/* Card */}
           <View style={styles.infoCard}>
             <Pressable
-              onPress={handleBack}
+              onPress={() => router.replace("/(tabs)")}
               style={styles.backButton}
-              hitSlop={{ top: 18, bottom: 18, left: 18, right: 18 }}
+              hitSlop={{ top: 20, bottom: 20, left: 20, right: 20 }}
               accessibilityRole="button"
               accessibilityLabel="Go back"
             >
@@ -226,7 +382,7 @@ export default function PostSalesEntryScreen() {
 
             <Pressable onPress={() => setShowPicker(true)} style={styles.dateInput}>
               <Text style={styles.dateInputText}>{date}</Text>
-              <Text style={styles.calendarEmoji}>📅</Text>
+              <Text style={styles.calendarEmoji}></Text>
             </Pressable>
 
             {showPicker && (
@@ -238,22 +394,43 @@ export default function PostSalesEntryScreen() {
               />
             )}
 
-            <Text style={styles.label}>Time (optional)</Text>
-            <TextInput
-              style={styles.input}
-              value={timeStr}
-              onChangeText={setTimeStr}
-              placeholder="e.g., 10:30 am (optional)"
-            />
+            <Text style={styles.label}>Start Time *</Text>
+            <Pressable onPress={() => setShowStartPicker(true)} style={styles.dateInput}>
+              <Text style={styles.dateInputText}>{timeToString(startTimeObj)}</Text>
+              <Text style={styles.calendarEmoji}></Text>
+            </Pressable>
+
+            {showStartPicker && (
+              <DateTimePicker
+                value={startTimeObj}
+                mode="time"
+                display={Platform.OS === "ios" ? "spinner" : "default"}
+                onChange={onStartTimeChange}
+                minuteInterval={1}
+              />
+            )}
+
+            <Text style={styles.label}>End Time *</Text>
+            <Pressable onPress={() => setShowEndPicker(true)} style={styles.dateInput}>
+              <Text style={styles.dateInputText}>{timeToString(endTimeObj)}</Text>
+              <Text style={styles.calendarEmoji}></Text>
+            </Pressable>
+
+            {showEndPicker && (
+              <DateTimePicker
+                value={endTimeObj}
+                mode="time"
+                display={Platform.OS === "ios" ? "spinner" : "default"}
+                onChange={onEndTimeChange}
+                minuteInterval={1}
+              />
+            )}
 
             <Text style={styles.label}>Plan Mode *</Text>
 
-            {/* Plan mode dropdown */}
             <View>
               <Pressable onPress={togglePlanOptions} style={[styles.input, styles.planSelect]}>
-                <Text style={{ color: planMode ? "#15314a" : "#8aa0b8" }}>
-                  {planMode || "Choose plan mode"}
-                </Text>
+                <Text style={{ color: planMode ? "#15314a" : "#8aa0b8" }}>{planMode || "Choose plan mode"}</Text>
                 <Text style={{ color: "#15314a", fontWeight: "700" }}>{showPlanOptions ? "▲" : "▼"}</Text>
               </Pressable>
 
@@ -295,16 +472,16 @@ export default function PostSalesEntryScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </SafeAreaView></ImageBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: "#15314a" },
+  safeArea: { flex: 1, backgroundColor: "transparent" },
   scrollContent: { flexGrow: 1, paddingBottom: 20 },
 
   infoCard: {
-    backgroundColor: "#fff",
+    backgroundColor: "rgba(255,255,255,0.92)",
     marginHorizontal: 15,
     borderRadius: 15,
     padding: 20,
@@ -313,6 +490,9 @@ const styles = StyleSheet.create({
   },
   backButton: { position: "absolute", top: 15, left: 15 },
   backArrow: { color: "#15314a", fontSize: 24, fontWeight: "bold" },
+  bg: {
+  flex: 1,
+},
 
   cardTitle: {
     textAlign: "center",
